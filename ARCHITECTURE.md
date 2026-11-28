@@ -875,7 +875,12 @@ Every BSP exposes:
    session as for a terminal, and lets a BSP capture a boot report from its
    first byte. The board is the usbman nickname in `HWBRIDGE_BOARD`, by
    default the BSP name. Without a bridge, `load` and `run` report
-   `manual`, with the command to run by hand.
+   `manual`, with the command to run by hand. The bridge's report of the
+   last `load` and of the last `run` (the programming tool's own output,
+   or the error) stays in the build directory, `bridge-load.log` and
+   `bridge-run.log`: on 2026-11-28 an ST-LINK flash and reset reported
+   success without reaching the chip, and the programmer's output, which
+   would have said what it talked to, was gone.
 
    `com_device` is the path a host-side tool opens to talk to the app's
    UART 0: a USB serial device on a board, or `hwbridge:<nickname>` when the
@@ -1883,13 +1888,71 @@ g. The differences are checked (step 5).
 So the baseline is taken in state c, not at the commits step 3 was pushed
 at.
 
-Where the migration stands: at d (2026-11-27). The 'before' round passed
-19 of its 20 runs; the M5531's mldsa-native ML-DSA-87 call faulted on its
-stack limit (step 4), so the M5531 stack moved to SRAM in both firmwares
-(`crypto-benchmark-m5531` a8a827a, `lean-bsp-numaker-m5531` c3d49e5, the
-same layout; on the board under lean-bsp: hello-world, the archive
-application, 800 KiB of heap then 250 KiB of stack, and lean-ftl's suite),
-and the M5531's five calls run again, twice.
+Where the migration stands: d to g done, and steps 7 and 8 below
+(2026-11-28); the owner pushes step 7 and archives the three board
+repositories.
+
+d. The 'before' round, at crypto-benchmark db0a45a (state c's dc8baf5,
+   the M5531 loaded through lean-hwbridge as the other two boards were),
+   first passed 19 of its 20 runs; the M5531's mldsa-native ML-DSA-87
+   call faulted on its stack limit (step 4), so the M5531 stack moved to
+   SRAM in both firmwares (`crypto-benchmark-m5531` a8a827a,
+   `lean-bsp-numaker-m5531` c3d49e5, the same layout; on the board under
+   lean-bsp: hello-world, the archive application, 800 KiB of heap then
+   250 KiB of stack, and lean-ftl's suite). With it, and lean-bsp
+   9b10111, pushed and in the 'before' record, the round passed 20 of 20,
+   and the M5531's second round 5 of 5, its averages the same at the
+   printed precision and its minimum and maximum within 0.43 %. C1 now
+   runs on all four cores: mldsa-native's ML-DSA-87 needs 112,004 bytes
+   of stack on the Cortex-M33s and 112,016 on the M55, PQRV's 123,968 on
+   the Hazard3; C2, wolfSSL's ML-DSA-87, peaks at 120,832 bytes of heap
+   on all four.
+e. crypto-benchmark cab6524 makes crypto-benchmark a lean-bsp
+   application (step 4); the board repositories' platforms move to
+   `hardware-platforms/legacy` until step 7. One deviation from step 2,
+   which the owner accepted on 2026-11-28: `benchmark.py` does not hand
+   the BSP's flags and compiler to `buildit`. It checks that
+   crypto-benchmark's `target/<cpu>.cmake` and the compiler on `PATH` are
+   the ones `lbsp capabilities --json` gives, and stops otherwise; those
+   flags also serve the runs without a board (footprint, Renode), which
+   have no BSP to ask.
+f. The 'after' round, at crypto-benchmark cab6524, with lean-bsp and its
+   BSPs as in d, passed 20 of 20.
+g. Exact in every call: outputs, heap, stack and footprint; every library
+   object and the generic ELF identical but for the version string; every
+   benchmarked function the same machine code in both firmware ELFs. Around
+   the archive, the firmwares differ as expected: on the M5531
+   lean-benchmark's print routine is inlined into its one caller (the old
+   firmware's `ProcessHardFault` was a second one), on the U5A5 and the
+   M5531 a branch takes its long encoding, and only the old M5531
+   firmware has `__errno`. Five calls overran a cycle criterion. Their
+   causes, which the owner accepted on 2026-11-28 as a deviation from
+   step 5's tolerances:
+
+   | Call | Worst change, per operation | Cause, and the evidence |
+   |---|---|---|
+   | U5A5 STM32PQC AES-CMAC | verify: average −0.91 %, maximum −1.00 % | code placement: the whole library moved in 8-byte steps puts verify between −0.86 % and −0.56 %, the pattern repeating every 16 bytes; the old firmware run again matches 'before' within 0.05 % |
+   | M5531 mldsa-native ML-DSA-87 | sign: average −0.72 %, minimum −0.82 % | code placement, repeating every 16 bytes: 77 of 204 records beyond 0.5 %, none once padding restores the old firmware's addresses |
+   | M5531 pqm4 ML-KEM-768 | encapsulation: average −0.54 %, maximum −0.65 % | instruction cache conflicts from how the code is arranged: the PMU's instruction cache refills and front-end stalls move with the cycles; neither code nor stack padding removes it |
+   | M5531 wolfSSL AES | one verify's first trial: −2.25 % | noise: three runs of the old firmware put 6 to 12 of its 18 records beyond 0.5 % against 'before', three lean-bsp runs 4 to 7 |
+   | Pico 2 Cortex-M33 PQMicroLib ML-KEM-768 | key generation's first case, the first operation after boot: maximum +1.02 % | XIP misses: across the records, cycles follow the miss count at about 100 cycles per miss (R² 0.88) |
+
+   No timing difference traces back to lean-bsp code: each comes from
+   where the linker put identical code, or from noise. crypto-benchmark
+   b2e7bb8 keeps the measurement options these explanations used (XIP
+   miss counting, two PMU events, a register snapshot, code padding), all
+   off unless defined. Neither round cleared the caches between
+   operations on the Arm boards: with the pinned Arm GCC 14, link-time
+   optimisation inlines lean-benchmark's weak `LBMK_clear_caches` although
+   the glue, built without LTO, overrides it. Both rounds alike, so the
+   comparison holds; the fix moves every Arm figure, so it waited for g:
+   crypto-benchmark 50c9798 (lean-benchmark v0.0.12) keeps the weak
+   defaults out of inlining, after which every Arm operation pays a
+   roughly constant cold-cache cost, the Hazard3's figures are unchanged,
+   and stack and heap are exact. On the M5531
+   the old firmware sometimes hangs before lean-benchmark's handshake,
+   some builds every time; 'before' takes only runs that finished and
+   checked their outputs, and the firmware retires at step 7.
 
 1. and 2. Done in lean-bsp, committed and pushed (2026-11-27): lean-bsp
    35d8d36, `lean-bsp-linux-host` 7e35bbd, `lean-bsp-nucleo-u5a5` 1d7fcbb,
@@ -1942,6 +2005,35 @@ and the M5531's five calls run again, twice.
    the same in the board and the generic ELFs. Every Arm BSP enables the
    FPU before `app_main` (CMSIS `SystemInit` or startup on the STM32s and
    the M5531, pico-sdk's per-core runtime init on the Pico 2).
+7. Done on crypto-benchmark's side (2026-11-28): the three board
+   repositories point to the lean-bsp build in their READMEs
+   (`crypto-benchmark-stm32u5` 75ff760, `crypto-benchmark-m5531` 7f5c311,
+   `crypto-benchmark-rp2350` 14b4140); crypto-benchmark 0f79c66 removed
+   their platforms (`hardware-platforms/legacy`), and feda190 has
+   `initial-setup` set up lean-bsp and the three BSPs, pinned by commit
+   (lean-bsp 9b10111, `lean-bsp-nucleo-u5a5` 1d7fcbb,
+   `lean-bsp-numaker-m5531` c3d49e5, `lean-bsp-pico2` ce65b8a).
+8. Done. The numbers, counting tracked files, the drivers (`Drivers/`,
+   `packs/`, `Library/`, `CMSIS/`) apart, MB being 10^6 bytes, the board
+   repositories at their 'before' commits. They were 26, 31 and 25 files:
+   4,362 lines (U5A5), 7,033 (M5531, whose CMSIS-Toolbox device files are
+   there twice, with their `.base` copies) and 1,398 (Pico 2, pico-sdk
+   cloned beside it). They came with 1,497 and 2,630 driver files (61.3
+   and 85.7 MB), and crypto-benchmark had a platform file for each (3
+   files, 192 lines). Under lean-bsp, crypto-benchmark's board support is
+   2 files and 350 lines of firmware, the same for the three boards:
+   `app.toml` and `lean-bsp/crypto_benchmark_lean_bsp.c`, 163 of whose
+   lines are the measurement options, off unless defined. On the host it
+   is 4 files and 172 lines: `leanbsp_platform.py`, and a 4-line platform
+   file per BSP. The board support lives in the BSPs, shared:
+   `lean-bsp-nucleo-u5a5` (28 files, 4,433 lines, plus 302 driver files,
+   19.2 MB), `lean-bsp-numaker-m5531` (17 files, 3,723 lines, plus 192
+   driver files, 11.0 MB) and `lean-bsp-pico2` (14 files, 1,454 lines,
+   pico-sdk beside it). crypto-benchmark added 152, 541 and 172 lines to
+   them: contract 1.4's heap counter (the same 137 lines in each) and
+   1.5's part numbers; on the M5531 also the heap to the end of SRAM and
+   the stack moved to SRAM, the latter in a 358-line copy of the vendor
+   linker script.
 
 Out of scope for now: helper cores, and with them the two-core goals;
 Renode; `nucleo-l552`, whose 256 KiB of SRAM cannot hold a 160 KiB stack

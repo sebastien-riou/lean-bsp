@@ -49,10 +49,13 @@ import json, os, sys
 args = sys.argv[1:]
 with open(os.environ['FAKE_TOOL_LOG'], 'a') as log:
     log.write(json.dumps(['hwbridge', *args]) + '\\n')
+if args[0] == os.environ.get('FAKE_BRIDGE_FAIL'):
+    sys.stderr.write(f'{args[0]} failed: programmer said no\\n')
+    sys.exit(1)
 if args[:2] == ['serial', 'open']:
     print('{}')
 elif args[0] in ('flash', 'reset'):
-    print(json.dumps({'generation': 5, 'offset': 7}))
+    print(json.dumps({'generation': 5, 'offset': 7, 'output': f'ST-LINK SN : FAKE\\n{args[0]} done\\n'}))
 elif args[:2] == ['serial', 'cat']:
     print('hello from the board')
 """
@@ -77,6 +80,7 @@ def bench(tmp_path, monkeypatch):
     monkeypatch.setenv('HWBRIDGE', f'{sys.executable} {tmp_path / "hwbridge.py"}')
     monkeypatch.delenv('CROSS_COMPILE', raising=False)
     monkeypatch.delenv('HWBRIDGE_BOARD', raising=False)
+    monkeypatch.delenv('FAKE_BRIDGE_FAIL', raising=False)
     app = {'name': 'demo', 'root': str(tmp_path), 'sources': [str(tmp_path / 'main.c')],
            'include_dirs': [str(tmp_path / 'inc')], 'defines': ['FROM_APP=1'], 'linker_script': None, 'lib': None}
     app_json = tmp_path / 'app.json'
@@ -177,6 +181,21 @@ def test_load_flashes_through_the_bridge(bench, capsys):
     assert last_result(capsys) == {'status': 'ok', 'boot': '5:7'}
     bridge = [c[1:] for c in calls() if c[0] == 'hwbridge']
     assert bridge == [['serial', 'open', 'demo-board', '--json'], ['flash', 'demo-board', str(bdir / 'demo.elf'), '--json']]
+
+
+def test_load_and_run_keep_the_bridge_s_report(bench, capsys, monkeypatch):
+    described, build, app_json, bdir, _ = bench
+    board.main(described, build, ['build', '--app-json', str(app_json), '--target', 'cortex-m0', '--bdir', str(bdir)])
+    assert board.main(described, build, ['load', '--bdir', str(bdir)]) == 0
+    load_log = (bdir / 'bridge-load.log').read_text()
+    assert f'hwbridge flash demo-board {bdir / "demo.elf"}: ok\nST-LINK SN : FAKE\nflash done' in load_log
+    assert board.main(described, build, ['run', '--bdir', str(bdir), '--detach']) == 0
+    assert 'hwbridge reset demo-board: ok\nST-LINK SN : FAKE\nreset done' in (bdir / 'bridge-run.log').read_text()
+    # a failed load replaces the last report, so an old success can't stand for it
+    monkeypatch.setenv('FAKE_BRIDGE_FAIL', 'flash')
+    assert board.main(described, build, ['load', '--bdir', str(bdir)]) == 1
+    load_log = (bdir / 'bridge-load.log').read_text()
+    assert ': error\nflash failed: programmer said no' in load_log and 'flash done' not in load_log
 
 
 def test_load_without_bridge_says_how_to_flash(bench, capsys, monkeypatch):

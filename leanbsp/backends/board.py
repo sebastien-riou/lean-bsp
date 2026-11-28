@@ -8,7 +8,10 @@ the four verbs of the entry-point protocol:
 - build: the BSP's build, recorded in the build directory's state;
 - load and run: through lean-hwbridge (`hwbridge`, or the command in HWBRIDGE), so they work from a
   sandboxed session as well as from a terminal. The board is the usbman nickname in HWBRIDGE_BOARD,
-  by default the BSP's name. Without a bridge, they report what to do by hand ("manual").
+  by default the BSP's name. Without a bridge, they report what to do by hand ("manual"). The
+  bridge's report of the last load and of the last run (the programming tool's own output, or the
+  error) is kept in the build directory, bridge-load.log and bridge-run.log: an "ok" from a
+  programmer is not always the truth, and its output is the only record of what it talked to.
 
 Every verb ends its output with one JSON line, the result lean-bsp parses.
 """
@@ -18,6 +21,7 @@ import json
 import os
 import shlex
 import subprocess
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,6 +30,7 @@ from leanbsp.errors import LeanBspError
 from leanbsp.manifest import Bsp, Target, load_bsp
 
 STATE = 'bsp-state.json'  # in the build directory: what was built, where the boot output starts
+BRIDGE_LOG = 'bridge-{verb}.log'  # in the build directory: the bridge's report of the last load or run
 
 
 class BuildError(Exception):
@@ -86,7 +91,8 @@ def _hwbridge(*args: str, capture: bool = True) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=capture, text=True)
 
 
-def _bridge_json(*args: str) -> dict:
+def _bridge_json(*args: str, report: list[str] | None = None) -> dict:
+    """One --json call; with `report`, what the bridge said about it is appended there."""
     try:
         done = _hwbridge(*args, '--json')
     except FileNotFoundError:
@@ -94,8 +100,25 @@ def _bridge_json(*args: str) -> dict:
     if done.returncode == 3:
         raise NoBridge(done.stderr.strip())
     if done.returncode != 0:
-        raise RuntimeError(done.stderr.strip() or f'hwbridge {args[0]} failed ({done.returncode})')
-    return json.loads(done.stdout) if done.stdout.strip() else {}
+        message = done.stderr.strip() or f'hwbridge {args[0]} failed ({done.returncode})'
+        if report is not None:
+            report.append(f'hwbridge {shlex.join(args)}: error\n{message}')
+        raise RuntimeError(message)
+    answer = json.loads(done.stdout) if done.stdout.strip() else {}
+    if report is not None:
+        output = answer.get('output', '').rstrip()
+        report.append(f'hwbridge {shlex.join(args)}: ok' + (f'\n{output}' if output else ''))
+    return answer
+
+
+def _keep_report(bdir: Path, verb: str, report: list[str]) -> None:
+    """The bridge's report of this load or run, in place of the last one. Best effort: a build
+    directory that is gone or read-only costs the record, not the load or run."""
+    try:
+        (Path(bdir) / BRIDGE_LOG.format(verb=verb)).write_text(
+            f'{time.strftime("%Y-%m-%dT%H:%M:%S")} {verb}\n' + '\n'.join(report) + '\n')
+    except OSError:
+        pass
 
 
 def _load(bsp: Bsp, board: Board, args) -> int:
@@ -104,14 +127,18 @@ def _load(bsp: Bsp, board: Board, args) -> int:
     if 'elf' not in state:
         return result('error', message=f'nothing built in {bdir}')
     nickname = os.environ.get('HWBRIDGE_BOARD', bsp.name)
+    report: list[str] = []
     try:
-        _bridge_json('serial', 'open', nickname)  # first, so that the boot output is captured
-        flashed = _bridge_json('flash', nickname, state['elf'])
+        _bridge_json('serial', 'open', nickname, report=report)  # first, so that the boot output is captured
+        flashed = _bridge_json('flash', nickname, state['elf'], report=report)
     except NoBridge as e:
+        report.append(f'no bridge: {e}')
         by_hand = board.flash_by_hand.format(elf=state['elf'], hex=state.get('hex'))
         return result('manual', message=f'{e}. Flash it yourself, e.g. {by_hand}; or start `hwbridge serve`')
     except RuntimeError as e:
         return result('error', message=str(e))
+    finally:
+        _keep_report(bdir, 'load', report)
     write_state(bdir, boot=[flashed['generation'], flashed['offset']])
     return result('ok', boot=f'{flashed["generation"]}:{flashed["offset"]}')
 
@@ -119,13 +146,17 @@ def _load(bsp: Bsp, board: Board, args) -> int:
 def _run(bsp: Bsp, board: Board, args) -> int:
     nickname = os.environ.get('HWBRIDGE_BOARD', bsp.name)
     com_device = f'hwbridge:{nickname}'
+    report: list[str] = []
     try:
-        _bridge_json('serial', 'open', nickname)
-        reset = _bridge_json('reset', nickname)
+        _bridge_json('serial', 'open', nickname, report=report)
+        reset = _bridge_json('reset', nickname, report=report)
     except NoBridge as e:
+        report.append(f'no bridge: {e}')
         return result('manual', message=f'{e}. {board.run_by_hand}')
     except RuntimeError as e:
         return result('error', message=str(e))
+    finally:
+        _keep_report(Path(args.bdir), 'run', report)
     boot = f'{reset["generation"]}:{reset["offset"]}'
     if args.detach:
         return result('ok', com_device=com_device, exit_code=None, boot=boot)
