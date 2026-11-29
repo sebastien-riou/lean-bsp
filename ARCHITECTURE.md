@@ -1118,6 +1118,30 @@ use — each links `../crypto-benchmark/build/<cpu>/libcrypto-benchmark.a` —
 except that the flags now flow from the BSP rather than from
 crypto-benchmark's own `target/<cpu>.cmake`.
 
+One trap comes with LTO archives on Arm. When the archive defines a weak
+default for a hook and calls it, and `[app.sources]` overrides that hook,
+the pinned Arm GCC 14.2.1 can keep the weak body at the call site:
+link-time optimisation inlines it, although the linker did pick the
+override (the resolution file says `PREEMPTED_REG`) and keeps it in the
+ELF, unused. Nothing warns. crypto-benchmark met it with lean-benchmark's
+`LBMK_clear_caches`, which never ran on Arm. A slim archive, linking the
+object directly and `-flto-partition=none` all behave the same, while
+riscv-none-elf GCC 15.2 and the host's GCC 15.2 keep the call. The other
+direction is safe: a weak default in the BSP, which is built without LTO,
+overridden from the archive, and the BSP's `malloc` wraps. The fix is on
+the archive's side:
+
+- mark each weak default the application may override
+  `__attribute__((noipa))`, which keeps every caller from using its body
+  (`noinline` was enough in the reproduction, but leaves other
+  interprocedural optimisations free to drop a call to an empty default);
+- or link without LTO (`-fno-lto` in `link_flags`), which needs fat LTO
+  objects and changes the code being measured.
+
+Building the overriding sources with `-flto` as well also works, but
+`[app.sources]` takes no compiler flags today; per-application flags would
+add that option.
+
 A command form, in which lean-bsp would run the application's build itself
 with the target's settings in its environment, waits until an application
 needs it; `app.build.command` is refused meanwhile.
