@@ -5,7 +5,7 @@ Framework to leverage generic BSPs in any project.
 | | |
 |---|---|
 | BSPs | [linux-host](https://github.com/sebastien-riou/lean-bsp-linux-host), [nucleo-f207](https://github.com/sebastien-riou/lean-bsp-nucleo-f207), [nucleo-l552](https://github.com/sebastien-riou/lean-bsp-nucleo-l552), [nucleo-u5a5](https://github.com/sebastien-riou/lean-bsp-nucleo-u5a5), [numaker-m5531](https://github.com/sebastien-riou/lean-bsp-numaker-m5531), [pico2](https://github.com/sebastien-riou/lean-bsp-pico2), [mpfs-disco-kit](https://github.com/sebastien-riou/lean-bsp-mpfs-disco-kit) |
-| Applications | [hello-world](https://github.com/sebastien-riou/lean-app-hello-world), [cm-trace](https://github.com/sebastien-riou/cm-trace), [lean-ftl](https://github.com/sebastien-riou/lean-ftl) |
+| Applications | [hello-world](https://github.com/sebastien-riou/lean-app-hello-world), [cm-trace](https://github.com/sebastien-riou/cm-trace), [lean-ftl](https://github.com/sebastien-riou/lean-ftl), [crypto-benchmark](https://github.com/sebastien-riou/crypto-benchmark) |
 
 ## Concept
 
@@ -70,9 +70,11 @@ Run the tests with `python3 -m pytest test`.
 
 Phase 1 of the migration plan (ARCHITECTURE.md §6) is done: hello-world runs end to end on `linux-host` and
 on all six board targets (through [lean-hwbridge](https://github.com/sebastien-riou/lean-hwbridge) for the
-boards), and debugs in STM32CubeIDE on `nucleo-f207`. The first legacy project, cm-trace, now builds and traces
-as a lean-bsp application on `nucleo-f207`, through contract 1.1's cycle timer, with traces identical to its old
-board project's. Not implemented yet: `[app.build]` applications and `lean-bsp registry add`.
+boards), and debugs in STM32CubeIDE on `nucleo-f207`. The three legacy projects are now lean-bsp applications:
+cm-trace traces on `nucleo-f207` through contract 1.1's cycle timer, with traces identical to its old board
+project's; lean-ftl runs on its boards in place of its two old board repositories; crypto-benchmark links its
+prebuilt per-CPU archive through `[app.build]` on `nucleo-u5a5`, `numaker-m5531` and both `pico2` targets. Not
+implemented yet: `[app.build]`'s command form and `lean-bsp registry add`.
 
 ## related repostories
 They are cloned at the same level as this one.
