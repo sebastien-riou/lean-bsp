@@ -566,13 +566,14 @@ Nothing checks that such pairs are compatible.
 
 Some SoCs are AMP (Asymmetric Multi Processor): multiple cores, not all of
 the same type, and/or with access to different resources. lean-bsp's scope
-for them is deliberately narrow: **exactly one core runs the application**,
-the one the chosen `target` names. The BSP may run code of its own on the
-other cores, where the board cannot do without it (below); otherwise they
-are left in their low-power/parked boot state. Out of scope: more than one
-core running application code at once (several applications, or one
-application spanning cores, with the inter-core coordination that implies),
-and SMP (several identical cores running one program).
+for them is deliberately narrow: **exactly one core runs the application's
+`app_main`**, the one the chosen `target` names: the *application core*. The
+BSP may run code of its own on the other cores, where the board cannot do
+without it (companion code, below), and the application may hand work to
+the other cores a target offers (helper cores, planned for contract 1.6,
+below); otherwise they are left in their low-power/parked boot state. Out of
+scope: several applications at once, threads and a scheduler, and SMP
+(several identical cores running one program as equals).
 
 The simplest case needs nothing on the other cores, and is how the RP2350 is
 handled today, confirmed in
@@ -679,8 +680,9 @@ and the NOR/QSPI boot-source example all gain from it.
 
 Whichever case applies, what the other cores do — stay unstarted, as on the
 RP2350, or run the BSP's companion code and then park — is the BSP's
-responsibility for the chosen `target`. It is not a contract primitive
-`bsp_api.h` needs to define, since only one core runs the application.
+responsibility for the chosen `target`, and needs nothing in `bsp_api.h`.
+Only helper cores, where the application itself runs code on another core,
+are part of the contract (below).
 
 Three illustrative `bsp.toml` fragments — the RP2350 case (targets
 disambiguated by architecture), PolarFire SoC (companion code, same image)
@@ -769,6 +771,204 @@ run_mode = "auto-after-load"
 flash_read = false
 flash_write = false
 ```
+
+### Helper cores (planned: contract 1.6)
+
+*Draft, checked with crypto-benchmark's session on 2026-11-29; not
+implemented yet.*
+
+crypto-benchmark benchmarks a library on a *core set* (`cortex-m33`,
+`2xcortex-m33`, ...): the library is called on the first core, where time
+is measured, and may hand parts of its work to the others. A library that
+uses the RP2350's second Cortex-M33 this way exists. The old Pico 2 board
+repository linked pico-sdk's `pico_multicore` for it, so that the library
+could start that core with `multicore_launch_core1`, which ties it to one
+SDK. Helper cores give it a portable way.
+
+Terms: the *application core* runs `app_main`; a *helper* is another core
+on which the application runs code of its own when the application core
+asks; *companion code* stays the BSP's own (above). A core is never both a
+helper and a companion.
+
+Sketch of what contract 1.6 adds to `bsp_api.h`:
+
+```c
+/* ---- helper cores: optional, bsp.toml primitive helper_cores (since contract 1.6) ----
+ * Cores besides the application core that the application may run code on, numbered from 1; the
+ * application core is 0. lean-bsp passes LEAN_BSP_HELPERS, their number, to the application's
+ * compilation (not defined when the target offers none). A helper starts parked.
+ * bsp_helper_start(h, stack, stack_bytes, ctx) makes helper h enter app_helper_main(h, ctx) on that
+ * stack, which the application owns: 16-byte aligned, a multiple of 16 bytes. It returns at once,
+ * without waiting for the helper to get there; bsp_helper_busy(h) is true from the call. When
+ * app_helper_main returns, the helper parks again and may be started again. A parked helper
+ * sleeps. */
+void     app_helper_main(unsigned helper, void *ctx);  /* BSP -> app hook: runs on the helper */
+bool     bsp_helper_start(unsigned helper, void *stack, size_t stack_bytes, void *ctx);
+                                                       /* false if h is not parked or does not exist */
+bool     bsp_helper_busy(unsigned helper);             /* from the start until app_helper_main returns */
+unsigned bsp_core_index(void);                         /* 0 on the application core, h on helper h */
+/* and app_on_fault's reasons gain APP_FAULT_HELPER, after APP_FAULT_UNKNOWN */
+```
+
+The rules around it:
+
+- **What a helper may call:** `bsp_cycle_count` (its own core's counter),
+  `bsp_cpu_freq_hz` (its own clock) and `bsp_core_index`, besides the
+  application's own code and data. Everything else is the application
+  core's: UART 0, LEDs, buttons, delays, reset, caches, the heap count, the
+  cycle timer, NVM. A helper does not allocate: newlib's `malloc` is not
+  shared between cores, and the heap count is the application core's.
+- **While a helper runs**, the application core may still call every
+  primitive, `bsp_clear_caches` included, with the helper executing from
+  flash: clearing a cache never stops another core's code. The one
+  exception is NVM on a board where erasing or writing the flash stops it
+  serving code (the Pico 2): there `erase` and `write` fail while a helper
+  is busy. A parked helper, asleep outside flash, is never in the way.
+- **Events:** the application may use the CPU's wait-for-event and
+  send-event instructions to idle and wake cores (WFE and SEV on Arm; on
+  the RP2350's Hazard3, the `h3.block` and `h3.unblock` hints that
+  pico-sdk's `__wfe` and `__sev` use), including WFE on a helper with its
+  interrupts off. On a board that offers helpers, an event sent on one core
+  wakes a core waiting on another. Events may be spurious, from the BSP or
+  from the application: a waiting core re-checks what it waits for, and a
+  parked helper woken by the application's event goes back to sleep.
+- **A parked helper sleeps:** between wake-ups it executes nothing, and the
+  little it executes when woken sits in RAM or ROM, never in flash, so a
+  parked helper costs the application core nothing, its flash fetches
+  included. This holds before the first start (the core may stay where the
+  chip's boot left it, if it sleeps there: the RP2350's boot ROM waits in
+  WFE) and after each return. It matters to every application, not only
+  those with helpers: on the Pico 2 a second core idling in a
+  10-instruction poll loop in flash made the operations on the first core
+  about 15 % slower (5 % with the loop in RAM), and asleep in WFE it cost
+  nothing measurable (crypto-benchmark, 2026-11-17). A BSP moving to 1.6
+  must leave its one-core figures unchanged.
+- **What runs there:** interrupts are off; no tick, no `app_init`, no
+  `app_tick`. The BSP sets the core up as far as the application's code
+  needs it (on Cortex-M, the FPU on) and, where the core has a stack limit
+  register, sets it to the bottom of the stack given, so that an overflow
+  faults instead of overwriting.
+- **Memory:** every RAM the application reaches is shared with its helpers
+  and coherent, the application core's stack included (a helper may work on
+  objects in the caller's stack frames, so a board that puts that stack in
+  a bank another core cannot reach offers no helpers): what one core
+  stores, the others see after a C11 fence,
+  without cache maintenance, and C11 atomics on 32-bit objects work across
+  cores. A board whose caches make that false (the STM32H745's Cortex-M7
+  data cache) offers no helpers until the contract says how to share
+  memory there.
+- **One CPU, one image:** a helper is a core of the application core's
+  `cpu`, running code from the same image. A helper of another CPU needs an
+  image of its own, which comes with the first board that needs it (the
+  STM32H745: a Cortex-M7 caller, a Cortex-M4 helper), together with the
+  separate-images companion shape. That is why `app_helper_main` is a hook
+  rather than a function pointer handed to `bsp_helper_start`: a pointer
+  cannot cross images, a symbol can. Its weak default and the code that
+  calls it are the BSP's, built without LTO, so §5's trap with LTO
+  archives does not apply when an application's archive overrides it.
+- **Time:** the application core measures. A helper's `bsp_cycle_count` is
+  its own core's counter: the same rate where the cores share a clock, not
+  the same origin.
+- **Reset:** `bsp_reset()` restarts the whole board, helpers included.
+- **A fault on a helper** parks the helper, and the application core
+  reports it: `app_on_fault(APP_FAULT_HELPER, pc)`, `pc` the helper's
+  faulting instruction, then the BSP's terminal action, as for any fault.
+  The report path stays the application core's (UART 0, and on the Pico 2
+  the USB stack polled by hand), and that core may be spinning on shared
+  RAM for work that will never come, so the BSP interrupts it: at once
+  where the chip lets one core interrupt the other in a way the
+  application cannot mask (on the Pico 2's Cortex-M33s, the SIO's
+  interrupt routed to the NMI, to confirm in step 2), else at the
+  application core's next tick or helper call. `APP_FAULT_HELPER` follows
+  `APP_FAULT_UNKNOWN`, so the earlier values stay; which helper faulted is
+  not told, the first boards having one.
+- **The stack:** the application owns it, so the stack counts in the
+  application's static RAM (crypto-benchmark reports helpers' RAM in its
+  footprint) and the application measures its use by painting it, as
+  lean-benchmark does below the caller's stack pointer. A stack the BSP
+  owned, sized from `app.toml`, would shorten `bsp_helper_start` but need
+  `bsp.toml`/`app.toml` plumbing and a way to find the stack to paint it.
+
+Two ways of using a helper both work. Either one `bsp_helper_start` per
+piece of work, the helper parking in between, each start costing a wake-up;
+or a serve loop: `app_helper_main` runs the library's own loop on a context
+in shared RAM, takes the work the application core posts there, and returns
+when told to stop. The second is how crypto-benchmark's two-core library
+works: started once, it sleeps in WFE between pieces of work, the
+application core wakes it with SEV, and a library call never waits for it.
+
+In `bsp.toml`, a target that offers helpers says how many, with
+`helper_cores = true` among its primitives (or in its
+`primitives_override`):
+
+```toml
+[[bsp.targets]]
+name = "cortex-m33"
+cpu = "cortex-m33"
+# ...
+helpers = 1                          # the pair's second core
+```
+
+`lbsp show-bsp` and `capabilities --json` list each target's helpers (in
+the JSON, `helpers` in each entry of `targets`, 0 when none). An
+application that cannot do without them requires `helper_cores` in
+`[app.requires]`; one that uses them when present compiles that code under
+`#ifdef LEAN_BSP_HELPERS`, so it still builds for targets without them.
+crypto-benchmark derives its core sets from that list: `cortex-m33` and
+`2xcortex-m33` on `pico2`. A target's helpers are cores of its own `cpu`,
+so a count is enough; helpers of another CPU will need the
+`[[bsp.cores]]` id they run on.
+
+The first boards:
+
+| BSP | Target | Helpers |
+|---|---|---|
+| `pico2` | `cortex-m33` | 1: the second Cortex-M33 |
+| `pico2` | `rv32imcb` | 1: the second Hazard3 |
+| `mpfs-disco-kit` | `u54` | 3: harts 2 to 4, later (the BSP is at contract 1.1) |
+| `mpfs-disco-kit` | `e51` | none: the U54s are another CPU |
+
+Steps:
+
+1. lean-bsp: contract 1.6 (1.5 plus the block above); `helpers` and the
+   `helper_cores` primitive in the manifest, with `lbsp check` refusing
+   helpers without the primitive and the reverse; `LEAN_BSP_HELPERS` for the
+   application's compilation; `show-bsp` and `capabilities`; tests. The
+   other BSPs stay at 1.5 until they need more.
+2. `lean-bsp-pico2` at 1.6, both targets. Core 1 stays in the boot ROM's
+   wait, asleep, until the first start, which launches it through the
+   ROM's FIFO protocol into the BSP's entry; after each return it parks in
+   a BSP loop in RAM, asleep in WFE, until the SIO FIFO brings the next
+   start. `linker/default.ld` keeps including pico-sdk's
+   `memmap_default.ld`, so code an application puts in `.time_critical.*`
+   runs from RAM on either core. A helper-check application:
+   - a counter both cores increment atomically, and a ping-pong through
+     shared RAM, both ways woken by SEV, with objects in the caller's
+     stack frames;
+   - the helper's stack painted, both cores' cycle counts, a second start
+     after a return, a spurious event sent to a parked helper;
+   - `bsp_clear_caches` in a loop on the application core while the
+     helper runs from flash, and an NVM write refused while it is busy;
+   - a helper that faults and one that overflows its stack, each reported
+     by the application core while it spins with interrupts masked;
+   - `app_helper_main` defined in an LTO archive, as crypto-benchmark's
+     will be;
+   - a timed loop on the application core with the helper parked, before
+     its first start and after a return, against the same firmware on the
+     1.5 BSP: the figures must not move.
+
+   Checked on the board for both targets, interrupts on and masked on the
+   application core. crypto-benchmark's session then runs a one-core
+   benchmark before and after the BSP's move to 1.6.
+3. crypto-benchmark's side, by its session: core sets from
+   `capabilities --json`, the glue's `app_helper_main` handing over to the
+   library, and the helper's stack in the footprint.
+
+The helper's fault handling and the stack's owner were decided on
+2026-11-29. The same day crypto-benchmark's session checked the draft
+against its two-core library: it fits, and the rules on events, the
+caller's stack, a sleeping parked helper and clearing caches while a helper
+runs come from that check.
 
 ## 4. Compatibility with silicon-vendor-generated code
 
