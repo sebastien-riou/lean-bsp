@@ -122,8 +122,8 @@ def cmd_show_bsp(args) -> int:
         print(f'nvm region:  {_nvm_line(r)}')
     for t in bsp.targets:
         primitives = ', '.join(k for k, v in t.primitives.items() if v)
-        print(f'target:      {t.name} ({_on_core(t)}cpu {t.cpu}, {t.toolchain}, {t.run_mode}{_trustzone(t)}): '
-              f'{primitives}')
+        print(f'target:      {t.name} ({_on_core(t)}cpu {t.cpu}, {t.toolchain}, {t.run_mode}{_trustzone(t)}'
+              f'{_helpers(t)}): {primitives}')
     return 0
 
 
@@ -136,6 +136,13 @@ def _part_line(part) -> str:
 
 def _trustzone(target) -> str:
     return f', TrustZone {target.trustzone}' if target.trustzone else ''
+
+
+def _helpers(target) -> str:
+    """A target's helper cores (contract 1.6): `, 1 helper`, `, 3 helpers`, or nothing."""
+    if not target.helpers:
+        return ''
+    return f', {target.helpers} helper' + ('s' if target.helpers > 1 else '')
 
 
 def _part_json(part) -> dict:
@@ -157,6 +164,7 @@ def _target_json(target) -> dict:
         'cflags': target.cflags,
         'run_mode': target.run_mode,
         'trustzone': target.trustzone,
+        'helpers': target.helpers,
         'cc': tools.cc,
         'ar': tools.ar,
         'toolchain_problem': tools.problem,
@@ -323,8 +331,8 @@ def cmd_capabilities(args) -> int:
         supported = ', '.join(k for k, v in t.primitives.items() if v) or 'none'
         tools = toolchain.tools(t)
         compiler = tools.cc or f'no compiler ({tools.problem})'
-        print(f'  target {t.name}: {_on_core(t)}cpu {t.cpu}, {t.toolchain}, {t.run_mode}{_trustzone(t)}; '
-              f'primitives: {supported}; compiler: {compiler}')
+        print(f'  target {t.name}: {_on_core(t)}cpu {t.cpu}, {t.toolchain}, {t.run_mode}{_trustzone(t)}'
+              f'{_helpers(t)}; primitives: {supported}; compiler: {compiler}')
     for k, v in merged['dynamic'].items():
         print(f'  {k}: {v}')
     return 0

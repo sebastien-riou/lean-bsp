@@ -434,6 +434,26 @@ The STM32 ordering codes come from the boards' STM32CubeMX projects
 (`Mcu.CPN`), the M5531's from its device pack. `mpfs-disco-kit` stays at
 1.1 until its ordering code is known and it runs again on its board.
 
+### Helper cores (1.6)
+
+Contract 1.6 adds one optional primitive, `helper_cores`, for
+crypto-benchmark's sets of several cores: the application core hands work to
+other cores of its CPU, its *helpers*.
+
+```c
+void     app_helper_main(unsigned helper, void *ctx);  /* hook: runs on the helper */
+bool     bsp_helper_start(unsigned helper, void *stack, size_t stack_bytes, void *ctx);
+bool     bsp_helper_busy(unsigned helper);
+unsigned bsp_core_index(void);
+```
+
+A target says how many helpers it has (`helpers` in `bsp.toml`, §5), and
+lean-bsp passes that number to the application's compilation as
+`LEAN_BSP_HELPERS`. The rules (what a helper may call, shared memory,
+events, a parked helper that sleeps, faults) are in §3, "Helper cores".
+1.6 only adds to 1.5: `APP_FAULT_HELPER` comes after the existing reasons,
+so their values stay, and `bsp_heap.c` is unchanged.
+
 ### The glue sequence
 
 The entire contract surface inside `main()` is four lines, owned by the BSP:
@@ -570,8 +590,7 @@ for them is deliberately narrow: **exactly one core runs the application's
 `app_main`**, the one the chosen `target` names: the *application core*. The
 BSP may run code of its own on the other cores, where the board cannot do
 without it (companion code, below), and the application may hand work to
-the other cores a target offers (helper cores, planned for contract 1.6,
-below); otherwise they are left in their low-power/parked boot state. Out of
+the other cores a target offers (helper cores, contract 1.6, below); otherwise they are left in their low-power/parked boot state. Out of
 scope: several applications at once, threads and a scheduler, and SMP
 (several identical cores running one program as equals).
 
@@ -772,10 +791,10 @@ flash_read = false
 flash_write = false
 ```
 
-### Helper cores (planned: contract 1.6)
+### Helper cores (contract 1.6)
 
-*Draft, checked with crypto-benchmark's session on 2026-11-29; not
-implemented yet.*
+*Checked with crypto-benchmark's session on 2026-11-29. Contract 1.6 is in
+lean-bsp (step 1 below); no BSP implements it yet.*
 
 crypto-benchmark benchmarks a library on a *core set* (`cortex-m33`,
 `2xcortex-m33`, ...): the library is called on the first core, where time
@@ -930,11 +949,13 @@ The first boards:
 
 Steps:
 
-1. lean-bsp: contract 1.6 (1.5 plus the block above); `helpers` and the
-   `helper_cores` primitive in the manifest, with `lbsp check` refusing
-   helpers without the primitive and the reverse; `LEAN_BSP_HELPERS` for the
-   application's compilation; `show-bsp` and `capabilities`; tests. The
-   other BSPs stay at 1.5 until they need more.
+1. Done (2026-11-29): lean-bsp's contract 1.6, 1.5 plus the block above;
+   `helpers` and the `helper_cores` primitive in the manifest, which
+   refuses helpers without the primitive, the primitive without helpers,
+   and either below 1.6; `LEAN_BSP_HELPERS` for the application's
+   compilation; the helpers in `show-bsp` and `capabilities` (`helpers` in
+   each JSON target); tests. The other BSPs stay at 1.5 until they need
+   more.
 2. `lean-bsp-pico2` at 1.6, both targets. Core 1 stays in the boot ROM's
    wait, asleep, until the first start, which launches it through the
    ROM's FIFO protocol into the BSP's entry; after each return it parks in
@@ -1190,6 +1211,8 @@ cflags = []                          # CPU/ABI flags for every object linked int
 linker_fragments = []                # standard-named linker-script include files this target provides
 run_mode = "native-process"          # native-process | auto-after-load | debugger-attach | manual | emulator
 # trustzone = "off"                  # on an Armv8-M CPU with TrustZone: off | secure | non-secure (§1, 1.5)
+# helpers = 1                        # other cores of this cpu the application may run code on, with
+                                     # helper_cores = true among its primitives (§3, contract 1.6)
 # core_id = "core0"                  # optional: the [[bsp.cores]] entry the application runs on, for AMP boards
                                      # where target identity isn't fully captured by name/cpu alone;
                                      # the target then inherits cpu and cflags from that core

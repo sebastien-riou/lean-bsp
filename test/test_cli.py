@@ -236,6 +236,43 @@ def test_parts_are_shown_and_reach_the_build(workspace, capfd):
     ]
 
 
+
+def make_bsp_1_6_with_a_helper(workspace):
+    from leanbsp.compat import contract_file
+    make_bsp_1_5(workspace)
+    toml = workspace.bsp / 'bsp.toml'
+    text = toml.read_text().replace('lean_bsp_contract_version = "1.5"', 'lean_bsp_contract_version = "1.6"')
+    text = text.replace('cpu_cycle_counter = true', 'cpu_cycle_counter = true\nhelper_cores = true')
+    toml.write_text(text.replace('trustzone = "secure"', 'trustzone = "secure"\nhelpers = 1'))
+    (workspace.bsp / 'include' / 'bsp_api.h').write_bytes(contract_file('1.6', 'bsp_api.h'))
+    (workspace.bsp / 'src' / 'bsp_heap.c').write_bytes(contract_file('1.6', 'bsp_heap.c'))
+
+
+def test_helpers_are_shown_and_reach_the_build(workspace, capfd):
+    assert main(['capabilities', '--json']) == 0
+    assert json.loads(capfd.readouterr().out)['targets'][0]['helpers'] == 0  # a BSP without helpers
+    make_bsp_1_6_with_a_helper(workspace)
+    assert main(['show-bsp', 'fake']) == 0
+    assert '(cpu fake-cpu, none, auto-after-load, TrustZone secure, 1 helper): ' in capfd.readouterr().out
+    assert main(['capabilities']) == 0
+    assert 'TrustZone secure, 1 helper; primitives: ' in capfd.readouterr().out
+    assert main(['capabilities', '--json']) == 0
+    target = json.loads(capfd.readouterr().out)['targets'][0]
+    assert target['helpers'] == 1 and target['primitives']['helper_cores'] is True
+    toml = workspace.app / 'app.toml'
+    toml.write_text(toml.read_text().replace('uart = true', 'uart = true\nhelper_cores = true'))
+    assert main(['build']) == 0
+    app_json = json.loads((bdir_of(workspace) / '.lean-bsp' / 'app.json').read_text())
+    assert 'LEAN_BSP_HELPERS=1' in app_json['defines']
+    assert app_json['defines'].index('LEAN_BSP_HELPERS=1') < app_json['defines'].index('FROM_APP=1')
+
+
+def test_check_rejects_an_app_needing_helpers_on_a_bsp_without(workspace, capfd):
+    toml = workspace.app / 'app.toml'
+    toml.write_text(toml.read_text().replace('uart = true', 'uart = true\nhelper_cores = true'))
+    assert main(['check']) == EXIT_ERROR
+    assert 'lacks primitive(s) required by demo: helper_cores' in capfd.readouterr().out
+
 def test_capabilities_gives_the_compiler(workspace, capfd, tmp_path, monkeypatch):
     bindir = tmp_path / 'tools'
     bindir.mkdir()

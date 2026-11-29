@@ -7,7 +7,17 @@ from pathlib import Path
 
 from leanbsp import __version__, adapter, compat
 from leanbsp.errors import LeanBspError, info
-from leanbsp.manifest import App, Bsp, Target, load_app, load_bsp, merge_defines, nvm_defines, part_defines
+from leanbsp.manifest import (
+    App,
+    Bsp,
+    Target,
+    helper_defines,
+    load_app,
+    load_bsp,
+    merge_defines,
+    nvm_defines,
+    part_defines,
+)
 from leanbsp.registry import load_registry
 from leanbsp.workspace import (
     existing_dir,
@@ -115,7 +125,8 @@ def build(ctx: Context, cli_defines: list[str]) -> dict:
     if lib is not None and not lib.is_file():
         raise LeanBspError(f'{app.name} names its own archive for {ctx.target.cpu}, {lib}, which does not exist: '
                            'build it first ([app.build] in app.toml)')
-    board = [*part_defines(ctx.bsp, ctx.target), *nvm_defines(ctx.bsp)]  # what the BSP says of the board first
+    # what the BSP says of the board first
+    board = [*part_defines(ctx.bsp, ctx.target), *nvm_defines(ctx.bsp), *helper_defines(ctx.target)]
     defines = merge_defines([*board, *app.defines], cli_defines)
     app_json = {
         'name': app.name,

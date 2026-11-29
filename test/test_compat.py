@@ -12,7 +12,7 @@ from leanbsp.manifest import load_app, load_bsp
 
 
 def test_contracts_shipped():
-    assert {'1.0', '1.1', '1.2', '1.3', '1.4', '1.5'} <= set(supported_contracts())
+    assert {'1.0', '1.1', '1.2', '1.3', '1.4', '1.5', '1.6'} <= set(supported_contracts())
 
 
 def test_contract_1_1_adds_the_cycle_timer_to_1_0():
@@ -64,6 +64,27 @@ def test_contract_1_5_adds_only_the_part_macros_comment():
     assert _code(old) == _code(new)
     assert contract_file('1.4', 'bsp_heap.c') == contract_file('1.5', 'bsp_heap.c')
 
+
+
+def test_contract_1_6_adds_the_helper_cores_to_1_5():
+    old, new = canonical_header('1.5').decode(), canonical_header('1.6').decode()
+    assert '#define LEAN_BSP_CONTRACT_VERSION "1.6"' in new
+    strip = lambda lines: [line.split('/*')[0].rstrip() for line in lines]  # noqa: E731
+    old_code, new_code = strip(_code(old)), strip(_code(new))
+    assert [line for line in old_code if line not in new_code] == ['    APP_FAULT_WATCHDOG, APP_FAULT_UNKNOWN']
+    assert [line for line in new_code if line not in old_code] == [
+        '    APP_FAULT_WATCHDOG, APP_FAULT_UNKNOWN,',
+        '    APP_FAULT_HELPER',  # after APP_FAULT_UNKNOWN: the earlier values stay
+        'void     app_helper_main(unsigned helper, void *ctx);',
+        'bool     bsp_helper_start(unsigned helper, void *stack, size_t stack_bytes, void *ctx);',
+        'bool     bsp_helper_busy(unsigned helper);',
+        'unsigned bsp_core_index(void);',
+    ]
+    for rule in ('LEAN_BSP_HELPERS', 'A parked helper sleeps', 'bsp_clear_caches included', 'WFE and SEV',
+                 "the application core's stack included", 'APP_FAULT_HELPER, pc'):
+        assert rule in new and rule not in old
+    assert contract_file('1.5', 'bsp_heap.c') == contract_file('1.6', 'bsp_heap.c')
+    assert contract_files('1.6') == {'include/bsp_api.h': 'bsp_api.h', 'src/bsp_heap.c': 'bsp_heap.c'}
 
 def test_a_1_4_bsp_keeps_a_copy_of_the_heap_counter(workspace):
     toml = workspace.bsp / 'bsp.toml'

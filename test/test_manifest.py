@@ -1,7 +1,15 @@
 import pytest
 
 from leanbsp.errors import LeanBspError
-from leanbsp.manifest import load_app, load_bsp, macro_name, merge_defines, nvm_defines, part_defines
+from leanbsp.manifest import (
+    helper_defines,
+    load_app,
+    load_bsp,
+    macro_name,
+    merge_defines,
+    nvm_defines,
+    part_defines,
+)
 
 BSP_HEAD = """\
 [bsp]
@@ -357,4 +365,64 @@ def test_mcu_needs_1_5(tmp_path):
     text = BOARD_1_5.replace('lean_bsp_contract_version = "1.5"', 'lean_bsp_contract_version = "1.4"')
     (tmp_path / 'bsp.toml').write_text(text.replace('trustzone = "non-secure"\n', ''))
     with pytest.raises(LeanBspError, match=r'\[bsp.mcu\] and \[\[bsp.parts\]\] need contract 1.5 or later'):
+        load_bsp(tmp_path)
+
+
+BOARD_1_6 = """\
+[bsp]
+name = "pico"
+lean_bsp_contract_version = "1.6"
+entry_point = "bsp_cli.py"
+
+[bsp.primitives]
+helper_cores = true
+
+[bsp.mcu]
+vendor = "Raspberry Pi"
+part = "RP2350A"
+
+[[bsp.targets]]
+name = "pair"
+cpu = "cortex-m33"
+toolchain = "arm-none-eabi"
+run_mode = "auto-after-load"
+helpers = 1
+
+[[bsp.targets]]
+name = "solo"
+cpu = "cortex-m33"
+toolchain = "arm-none-eabi"
+run_mode = "auto-after-load"
+[bsp.targets.primitives_override]
+helper_cores = false
+"""
+
+
+def test_helper_cores(tmp_path):
+    (tmp_path / 'bsp.toml').write_text(BOARD_1_6)
+    bsp = load_bsp(tmp_path)
+    pair, solo = bsp.target('pair'), bsp.target('solo')
+    assert (pair.helpers, pair.primitives['helper_cores']) == (1, True)
+    assert (solo.helpers, solo.primitives['helper_cores']) == (0, False)
+    assert helper_defines(pair) == ['LEAN_BSP_HELPERS=1'] and helper_defines(solo) == []
+
+
+@pytest.mark.parametrize('change, message', [
+    (('helpers = 1', 'helpers = 0'), 'pair\\] offers helper_cores but declares no helpers'),
+    (('helpers = 1', 'helpers = -1'), 'helpers must be an integer of at least 0'),
+    (('helpers = 1', 'helpers = true'), 'helpers must be an integer of at least 0'),
+    (('helpers = 1', 'helpers = "1"'), 'helpers must be a int'),
+    (('[bsp.primitives]\nhelper_cores = true\n', ''), 'helpers is 1 but the target does not offer helper_cores'),
+    (('"1.6"', '"1.5"'), 'helper cores need contract 1.6 or later, the BSP implements 1.5'),
+])
+def test_helper_cores_errors(tmp_path, change, message):
+    (tmp_path / 'bsp.toml').write_text(BOARD_1_6.replace(*change))
+    with pytest.raises(LeanBspError, match=message):
+        load_bsp(tmp_path)
+
+
+def test_helper_cores_primitive_needs_1_6(tmp_path):
+    text = BOARD_1_6.replace('"1.6"', '"1.5"').replace('helpers = 1\n', '')
+    (tmp_path / 'bsp.toml').write_text(text)
+    with pytest.raises(LeanBspError, match='pair\\]: helper cores need contract 1.6'):
         load_bsp(tmp_path)

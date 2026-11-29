@@ -20,6 +20,7 @@ PRIMITIVES = (
     'flash_read',
     'flash_erase',
     'flash_write',
+    'helper_cores',
 )
 FLASH_PRIMITIVES = ('flash_read', 'flash_erase', 'flash_write')
 TRUSTZONE_STATES = ('off', 'secure', 'non-secure')
@@ -114,6 +115,7 @@ class Target:
     core_id: str | None  # the core the application runs on, when the BSP describes its cores
     primitives: dict[str, bool]  # effective: BSP defaults merged with this target's override
     trustzone: str | None = None  # the security state the application runs in, on an Armv8-M CPU with TrustZone
+    helpers: int = 0  # other cores of this cpu the application may run code on (contract 1.6)
 
 
 @dataclass
@@ -206,6 +208,7 @@ def load_bsp(root: Path) -> Bsp:
         flash = [p for p in FLASH_PRIMITIVES if {**defaults, **override}[p]]
         if flash and not nvm_regions and _contract_at_least(contract_version, 1, 2):
             raise LeanBspError(f'{path}: {where} offers {", ".join(flash)} but [[bsp.nvm_regions]] declares no region')
+        helpers = _helpers(t, path, where, contract_version, {**defaults, **override}['helper_cores'])
         targets.append(
             Target(
                 name=tname,
@@ -217,6 +220,7 @@ def load_bsp(root: Path) -> Bsp:
                 core_id=core_id,
                 primitives={**defaults, **override},
                 trustzone=trustzone,
+                helpers=helpers,
             )
         )
     if not targets:
@@ -247,6 +251,19 @@ def _contract_at_least(version: str, major: int, minor: int) -> bool:
     except ValueError:
         return False
     return have >= (major, minor)
+
+
+def _helpers(t: dict, path: Path, where: str, contract_version: str, offered: bool) -> int:
+    """A target's helper cores (contract 1.6): how many, which the helper_cores primitive must match."""
+    helpers = _whole(t, 'helpers', path, where, minimum=0) if 'helpers' in t else 0
+    if (helpers or offered) and not _contract_at_least(contract_version, 1, 6):
+        raise LeanBspError(f'{path}: {where}: helper cores need contract 1.6 or later, '
+                           f'the BSP implements {contract_version}')
+    if helpers and not offered:
+        raise LeanBspError(f'{path}: {where}.helpers is {helpers} but the target does not offer helper_cores')
+    if offered and not helpers:
+        raise LeanBspError(f'{path}: {where} offers helper_cores but declares no helpers ({where}.helpers)')
+    return helpers
 
 
 def _whole(table: dict, key: str, path: Path, where: str, *, minimum: int) -> int:
@@ -358,6 +375,11 @@ def part_defines(bsp: Bsp, target: Target) -> list[str]:
 
 def _unique(names) -> list[str]:
     return list(dict.fromkeys(names))
+
+
+def helper_defines(target: Target) -> list[str]:
+    """The target's helper cores, as a define for the application's compilation (contract 1.6)."""
+    return [f'LEAN_BSP_HELPERS={target.helpers}'] if target.helpers else []
 
 
 def nvm_defines(bsp: Bsp) -> list[str]:
