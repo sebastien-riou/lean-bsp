@@ -463,7 +463,9 @@ restart calls `bsp_reset()` itself.
 an assert macro, a stack-overflow guard, etc.) immediately before the BSP's
 own default terminal action. It is a last-chance-to-react hook — it cannot
 resume execution, since the BSP owns the vector table and the decision of
-what "recovery" means for that board.
+what "recovery" means for that board. `pc` is the address of the faulting
+instruction where the BSP can tell, else 0: on Cortex-M the PC the core
+stacked, which only an entry in assembly can find; on RISC-V `mepc`.
 
 ## 2. Linker script decomposition
 
@@ -786,9 +788,13 @@ generated files in `../cm-trace-stm32f207`:
 - The project's generated `*_FLASH.ld` is swapped for the BSP's
   `linker/default.ld` (or an app's custom `.ld`) at the build-configuration
   level, independent of CubeMX regeneration.
-- Fault handlers get one added line (a call to `app_on_fault(...)`) inside
-  their own USER CODE markers in `Core/Src/stm32*_it.c`, ahead of the
-  generated infinite loop.
+- The fault handlers (HardFault, MemManage, BusFault, UsageFault) are the
+  BSP's own, with "Generate IRQ handler" unticked for them in the `.ioc`
+  (NVIC, Code generation): a handler in C cannot find the frame the core
+  stacked, so each enters through a few instructions of assembly that hand
+  `app_on_fault` the faulting PC. The NMI keeps its generated handler; a BSP
+  that reports it adds its calls inside the handler's USER CODE markers in
+  `Core/Src/stm32*_it.c`.
 - `bsp_uart_tx()` and friends are implemented in the BSP's own
   non-generated files on top of the vendor HAL (e.g. `HAL_UART_Transmit(...)`
   inside `bsp_uart.c`) — never by hijacking the vendor's own weak HAL
