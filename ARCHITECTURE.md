@@ -309,7 +309,7 @@ publishes heap figures, replaced it with a count of the bytes requested
 A meaning changes in a minor version, as in 1.3, because nobody relied on
 the old one: hello-world, its only user, prints the figure. A 1.4 BSP gives
 an application written for an earlier version the new meaning. Every BSP
-but `mpfs-disco-kit` is at 1.5, which includes 1.4.
+is at 1.7, which includes 1.4.
 
 ### Part numbers (1.5)
 
@@ -426,11 +426,12 @@ false` everywhere):
 | `nucleo-f207` | STM32F207ZGT6; STM32, STM32F2, STM32F207 | none | (a Cortex-M3) | nothing |
 | `numaker-m5531` | M5531H2LJAE; NuMicro, M5531 | none | secure: the image runs from the secure aliases of flash and DTCM | nothing |
 | `pico2` | RP2350A; RP2350 | flash: Winbond W25Q32RV | secure on the Cortex-M33 (pico-sdk's `rp2350-arm-s`) | the full ordering codes: RP2350A is the package variant, W25Q32RV the flash's name in the board documentation |
+| `mpfs-disco-kit` | MPFS095T; PolarFire SoC | none: the HAL trains the DDR, which holds nothing of the application's | (RISC-V) | the full ordering code: MPFS095T is the device as Microchip's MSS configuration of the kit names it (package FCSG325, speed grade -1), without the temperature grade |
 | `linux-host` | none (a native process) | none | | |
 
 The STM32 ordering codes come from the boards' STM32CubeMX projects
-(`Mcu.CPN`), the M5531's from its device pack. `mpfs-disco-kit` stays at
-1.1 until its ordering code is known and it runs again on its board.
+(`Mcu.CPN`), the M5531's from its device pack, the PolarFire's from
+Microchip's MSS configuration of the kit (the BSP's `board/`).
 
 ### Helper cores (1.6)
 
@@ -481,8 +482,8 @@ cortex-m33 = ["-flto"]
 
 lean-bsp passes those of the target's CPU in `app.json` (`cflags`). The BSP
 adds them after all of its own flags for those sources (the target's, its
-optimisation level, `-Og -g` on every 1.7 BSP, its warnings and section
-flags), so that they win; its own sources never see them. They choose an
+optimisation level, `-Og -g`, or `-Os -g` on `mpfs-disco-kit`, its warnings
+and section flags), so that they win; its own sources never see them. They choose an
 optimisation level, `-flto`, warnings, never the CPU or the ABI: lean-bsp
 refuses `-mcpu`, `-march`, `-mabi`, `-mfloat-abi`, `-mfpu`, `-mthumb`,
 `-marm` and the endianness flags, which are the target's (`cflags` in
@@ -491,8 +492,7 @@ BSP's, or would link wrong. An application that gives any declares
 contract 1.7 or later: no older BSP, which would compile without them,
 then serves it, and no older lean-bsp, which would ignore them, builds it.
 `[app.sources]` refuses keys it does not know, so a misspelt `cflags` is
-an error, not a build without them. Every BSP but `mpfs-disco-kit` (1.1)
-implements 1.7.
+an error, not a build without them. Every BSP implements 1.7.
 
 ### The glue sequence
 
@@ -993,7 +993,7 @@ The first boards:
 |---|---|---|
 | `pico2` | `cortex-m33` | 1: the second Cortex-M33 |
 | `pico2` | `rv32imcb` | 1: the second Hazard3 |
-| `mpfs-disco-kit` | `u54` | 3: harts 2 to 4, later (the BSP is at contract 1.1) |
+| `mpfs-disco-kit` | `u54` | 3: harts 2 to 4, later |
 | `mpfs-disco-kit` | `e51` | none: the U54s are another CPU |
 
 Steps:
