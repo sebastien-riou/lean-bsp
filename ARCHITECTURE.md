@@ -464,6 +464,36 @@ the stack the glue reserves. lean-bsp-pico2 compiled the application's
 sources without them until 2026-11-30. `linux-host`, which has no helpers
 and where size matters little, does without.
 
+### Application compiler flags (1.7)
+
+Contract 1.7 changes nothing in `bsp_api.h`. Its BSPs compile the
+application's sources with the application's own compiler flags, `cflags`
+in `[app.sources]` and, for one CPU, `cflags_by_cpu`:
+
+```toml
+[app.sources]
+files = ["glue.c"]
+cflags = ["-O2"]
+
+[app.sources.cflags_by_cpu]
+cortex-m33 = ["-flto"]
+```
+
+lean-bsp passes those of the target's CPU in `app.json` (`cflags`). The BSP
+adds them after all of its own flags for those sources (the target's, its
+optimisation level, `-Og -g` on every 1.7 BSP, its warnings and section
+flags), so that they win; its own sources never see them. They choose an
+optimisation level, `-flto`, warnings, never the CPU or the ABI: lean-bsp
+refuses `-mcpu`, `-march`, `-mabi`, `-mfloat-abi`, `-mfpu`, `-mthumb`,
+`-marm` and the endianness flags, which are the target's (`cflags` in
+`bsp.toml`), since objects built for another ABI would not link with the
+BSP's, or would link wrong. An application that gives any declares
+contract 1.7 or later: no older BSP, which would compile without them,
+then serves it, and no older lean-bsp, which would ignore them, builds it.
+`[app.sources]` refuses keys it does not know, so a misspelt `cflags` is
+an error, not a build without them. Every BSP but `mpfs-disco-kit` (1.1)
+implements 1.7.
+
 ### The glue sequence
 
 The entire contract surface inside `main()` is four lines, owned by the BSP:
@@ -1339,6 +1369,9 @@ cpu_cycle_counter = false
 files = ["app_main.c"]
 include_dirs = ["."]
 defines = []
+# cflags = ["-O2"]                   # contract 1.7: after the BSP's flags, these files only (§1)
+# [app.sources.cflags_by_cpu]
+# cortex-m33 = ["-flto"]
 
 # [app.build]                        # with or instead of [app.sources]: an archive the app
 # lib = "build/{cpu}/libapp.a"       # built itself, which the BSP links (see below)
@@ -1439,9 +1472,9 @@ the archive's side:
 - or link without LTO (`-fno-lto` in `link_flags`), which needs fat LTO
   objects and changes the code being measured.
 
-Building the overriding sources with `-flto` as well also works, but
-`[app.sources]` takes no compiler flags today; per-application flags would
-add that option.
+From contract 1.7 the application can also build the overriding sources
+with `-flto` (`cflags_by_cpu`, for its Arm CPUs; §1), which leaves the
+archive as it is.
 
 A command form, in which lean-bsp would run the application's build itself
 with the target's settings in its environment, waits until an application
@@ -1688,7 +1721,7 @@ lean-bsp/
       cmake_generic.py      # later phase: the legacy repos' shared CMake scaffold
     data/
       registry.toml         # built-in known-BSP list
-      contract/<version>/bsp_api.h  # canonical header, one directory per contract version (1.0 to 1.6)
+      contract/<version>/bsp_api.h  # canonical header, one directory per contract version (1.0 to 1.7)
   checks/                   # board checks, applications a BSP runs on its board (not in the package)
     helper-check/           # helper cores (contract 1.6): build-lib, then lbsp build-load-run
   test/

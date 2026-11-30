@@ -263,6 +263,45 @@ def test_app_build_errors(workspace, build, message):
         load_app(workspace.app)
 
 
+def _app_with_flags(workspace, contract: str, flags: str) -> None:
+    """The demo app at `contract`, with `flags` appended to [app.sources], its last table."""
+    toml = workspace.app / 'app.toml'
+    text = toml.read_text().replace('lean_bsp_contract_version = "1.0"', f'lean_bsp_contract_version = "{contract}"')
+    toml.write_text(text + flags)
+
+
+def test_app_cflags_per_cpu(workspace):
+    assert load_app(workspace.app).cflags_for('cortex-m33') == []
+    _app_with_flags(workspace, '1.7', 'cflags = ["-O2", "-flto"]\n'
+                    '[app.sources.cflags_by_cpu]\nrv32imcb = ["-fno-tree-vectorize"]\n')
+    app = load_app(workspace.app)
+    assert app.cflags_for('cortex-m33') == ['-O2', '-flto']
+    assert app.cflags_for('rv32imcb') == ['-O2', '-flto', '-fno-tree-vectorize']
+
+
+def test_app_cflags_need_contract_1_7(workspace):
+    original = (workspace.app / 'app.toml').read_text()
+    _app_with_flags(workspace, '1.6', 'cflags = ["-O2"]\n')
+    with pytest.raises(LeanBspError, match='need lean_bsp_contract_version 1.7 or later'):
+        load_app(workspace.app)
+    (workspace.app / 'app.toml').write_text(original)
+    _app_with_flags(workspace, '1.6', 'cflags = []\n')  # none given: nothing to honour
+    assert load_app(workspace.app).cflags_for('x') == []
+
+
+@pytest.mark.parametrize('flags, message', [
+    ('cflags = ["-O2", "-mcpu=cortex-m4"]', r"app.sources.cflags: -mcpu=cortex-m4 is the target's to choose"),
+    ('[app.sources.cflags_by_cpu]\nrv32imcb = ["-march=rv32gc"]', r'cflags_by_cpu.rv32imcb: -march=rv32gc is'),
+    ('cflags = ["-mfloat-abi=hard"]', "is the target's to choose"),
+    ('cflags = "-O2"', 'app.sources.cflags must be a list'),
+    ('flags = ["-O2"]', r'unknown key\(s\) in app.sources: flags'),
+])
+def test_app_cflags_errors(workspace, flags, message):
+    _app_with_flags(workspace, '1.7', flags + '\n')
+    with pytest.raises(LeanBspError, match=message):
+        load_app(workspace.app)
+
+
 def test_merge_defines():
     assert merge_defines(['A=1', 'B', 'C=app'], ['C=cli', 'D=4']) == ['A=1', 'B', 'C=cli', 'D=4']
     with pytest.raises(LeanBspError, match='invalid define'):

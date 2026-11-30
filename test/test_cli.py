@@ -305,6 +305,27 @@ def test_an_application_s_archive_reaches_the_build(workspace, capfd):
     assert app_json['lib'] == str(lib) and app_json['link_flags'] == ['-flto', '-Wl,--no-relax-gp']
 
 
+def make_bsp_1_7(workspace):
+    """From make_bsp_1_5's BSP."""
+    from leanbsp.compat import contract_file
+    toml = workspace.bsp / 'bsp.toml'
+    toml.write_text(toml.read_text().replace('lean_bsp_contract_version = "1.5"', 'lean_bsp_contract_version = "1.7"'))
+    (workspace.bsp / 'include' / 'bsp_api.h').write_bytes(contract_file('1.7', 'bsp_api.h'))
+
+
+def test_an_application_s_compiler_flags_reach_the_build(workspace, capfd):
+    toml = workspace.app / 'app.toml'
+    text = toml.read_text().replace('lean_bsp_contract_version = "1.0"', 'lean_bsp_contract_version = "1.7"')
+    toml.write_text(text + 'cflags = ["-O2"]\n[app.sources.cflags_by_cpu]\nfake-cpu = ["-flto"]\nother-cpu = ["-x"]\n')
+    make_bsp_1_5(workspace)
+    assert main(['build']) == 1  # a 1.5 BSP would ignore them
+    assert 'demo targets contract 1.7 but BSP fake implements 1.5' in capfd.readouterr().err
+    make_bsp_1_7(workspace)
+    assert main(['build']) == 0
+    app_json = json.loads((bdir_of(workspace) / '.lean-bsp' / 'app.json').read_text())
+    assert app_json['cflags'] == ['-O2', '-flto']
+
+
 def test_doctor(workspace, capfd):
     assert main(['doctor']) == 0
     assert 'fake: ok' in capfd.readouterr().out

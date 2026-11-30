@@ -155,6 +155,21 @@ def test_build_links_the_application_s_archive_after_its_objects(bench, capsys, 
     assert link.index('-lc') > last_object + 3
 
 
+def test_build_gives_the_application_its_own_flags_last(bench, capsys):
+    described, build, app_json, bdir, calls = bench
+    app = json.loads(app_json.read_text())
+    app.update(cflags=['-O2', '-flto'])
+    app_json.write_text(json.dumps(app))
+    argv = ['build', '--app-json', str(app_json), '--target', 'cortex-m0', '--bdir', str(bdir)]
+    assert board.main(described, build, argv) == 0
+    compiles = [c for c in calls() if c[0] == 'fake-none-eabi-gcc' and '-c' in c]
+    board_cc = next(c for c in compiles if c[-3].endswith('board.c'))
+    app_cc = next(c for c in compiles if c[-3].endswith('main.c'))
+    assert '-O2' not in board_cc and '-flto' not in board_cc  # the BSP's code is built as before
+    assert app_cc[app_cc.index('-c') - 2:app_cc.index('-c')] == ['-O2', '-flto']  # last, so they win
+    assert app_cc.index('-Og') < app_cc.index('-O2') and app_cc.index('-DFROM_APP=1') < app_cc.index('-O2')
+
+
 def test_build_failure_is_an_error_result(bench, capsys, tmp_path):
     described, build, app_json, bdir, _ = bench
     app = json.loads(app_json.read_text())

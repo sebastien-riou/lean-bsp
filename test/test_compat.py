@@ -12,7 +12,7 @@ from leanbsp.manifest import load_app, load_bsp
 
 
 def test_contracts_shipped():
-    assert {'1.0', '1.1', '1.2', '1.3', '1.4', '1.5', '1.6'} <= set(supported_contracts())
+    assert {'1.0', '1.1', '1.2', '1.3', '1.4', '1.5', '1.6', '1.7'} <= set(supported_contracts())
 
 
 def test_contract_1_1_adds_the_cycle_timer_to_1_0():
@@ -85,6 +85,15 @@ def test_contract_1_6_adds_the_helper_cores_to_1_5():
         assert rule in new and rule not in old
     assert contract_file('1.5', 'bsp_heap.c') == contract_file('1.6', 'bsp_heap.c')
     assert contract_files('1.6') == {'include/bsp_api.h': 'bsp_api.h', 'src/bsp_heap.c': 'bsp_heap.c'}
+
+def test_contract_1_7_changes_no_code():
+    old, new = canonical_header('1.6').decode(), canonical_header('1.7').decode()
+    assert '#define LEAN_BSP_CONTRACT_VERSION "1.7"' in new
+    assert _code(new) == _code(old)  # _code leaves the version line out
+    assert "the application's own compiler flags (app.toml cflags)" in new
+    assert contract_file('1.6', 'bsp_heap.c') == contract_file('1.7', 'bsp_heap.c')
+    assert contract_serves('1.7', '1.6') and not contract_serves('1.6', '1.7')
+
 
 def test_a_1_4_bsp_keeps_a_copy_of_the_heap_counter(workspace):
     toml = workspace.bsp / 'bsp.toml'

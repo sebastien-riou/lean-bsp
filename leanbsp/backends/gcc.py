@@ -49,14 +49,17 @@ def build(app: dict, target: Target, bdir: Path, *, root: Path, sources: Iterabl
     Objects are linked in the order of `sources`, then the application's: a BSP whose startup code
     must come first lists it first. `optimisation` replaces -Og -g, for a board whose code must fit
     a small memory. `board_flags` go to the BSP's sources only, not to the application's: what vendor
-    code needs to compile as its vendor builds it (a C standard, the signedness of char)."""
+    code needs to compile as its vendor builds it (a C standard, the signedness of char). The
+    application's own flags (app.json `cflags`, contract 1.7) go to its sources only, after all the
+    others, so that they win."""
     prefix = cross_prefix(target)
     cc = f'{prefix}gcc'
     obj_dir = bdir / 'obj'
     obj_dir.mkdir(parents=True, exist_ok=True)
     common = [*target.cflags, *optimisation, '-Wall', '-fdata-sections', '-ffunction-sections']
     board = [*common, *(f'-D{d}' for d in defines), *(f'-I{d}' for d in include_dirs)]
-    application = [*board, *(f'-I{d}' for d in app['include_dirs']), *(f'-D{d}' for d in app['defines'])]
+    application = [*board, *(f'-I{d}' for d in app['include_dirs']), *(f'-D{d}' for d in app['defines']),
+                   *app.get('cflags', [])]
     app_sources = [Path(s) for s in app['sources']]
     units = [(Path(s), [*board, *board_flags]) for s in sources] + [(s, application) for s in app_sources]
 

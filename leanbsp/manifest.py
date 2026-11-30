@@ -414,6 +414,8 @@ class App:
     lib: str | None = None  # [app.build]: the archive the application builds itself, {cpu} for the target's cpu
     link_flags: list[str] | None = None  # [app.build]: what linking that archive needs
     link_flags_by_cpu: dict[str, list[str]] | None = None  # [app.build]: more of them, for one cpu
+    cflags: list[str] | None = None  # [app.sources]: compiler flags for the application's own sources (1.7)
+    cflags_by_cpu: dict[str, list[str]] | None = None  # [app.sources]: more of them, for one cpu
 
     def lib_for(self, cpu: str) -> Path | None:
         """The archive for a target's cpu, when the application builds one ([app.build])."""
@@ -421,6 +423,34 @@ class App:
 
     def link_flags_for(self, cpu: str) -> list[str]:
         return [*(self.link_flags or []), *(self.link_flags_by_cpu or {}).get(cpu, [])]
+
+    def cflags_for(self, cpu: str) -> list[str]:
+        """The flags the BSP adds, after its own, when it compiles the application's sources."""
+        return [*(self.cflags or []), *(self.cflags_by_cpu or {}).get(cpu, [])]
+
+
+APP_SOURCES_KEYS = ('files', 'include_dirs', 'defines', 'cflags', 'cflags_by_cpu')
+# The target decides the CPU and the ABI (bsp.toml cflags), for the BSP's code and the application's alike
+TARGET_FLAGS = ('-mcpu', '-march', '-mabi', '-mfloat-abi', '-mfpu', '-mthumb', '-marm', '-mbig-endian',
+                '-mlittle-endian')
+
+
+def _app_cflags(sources: dict, path: Path, contract_version: str) -> tuple[list[str], dict[str, list[str]]]:
+    """[app.sources] cflags and cflags_by_cpu: what the BSP adds, from contract 1.7, to its flags for the
+    application's sources (an optimisation level, -flto, warnings); never the CPU or the ABI."""
+    cflags = _str_list(sources, 'cflags', path, 'app.sources', [])
+    table = _get(sources, 'cflags_by_cpu', path, 'app.sources', dict, {})
+    by_cpu = {cpu: _str_list(table, cpu, path, 'app.sources.cflags_by_cpu') for cpu in table}
+    for where, flags in [('app.sources.cflags', cflags),
+                         *((f'app.sources.cflags_by_cpu.{cpu}', f) for cpu, f in by_cpu.items())]:
+        for flag in flags:
+            if flag.startswith(TARGET_FLAGS):
+                raise LeanBspError(f'{path}: {where}: {flag} is the target\'s to choose (its cflags in bsp.toml), '
+                                   'not the application\'s')
+    if (cflags or any(by_cpu.values())) and not _contract_at_least(contract_version, 1, 7):
+        raise LeanBspError(f'{path}: app.sources.cflags and cflags_by_cpu need lean_bsp_contract_version 1.7 or '
+                           'later: older BSPs do not compile with them')
+    return cflags, by_cpu
 
 
 def _app_build(app: dict, path: Path) -> tuple[str | None, list[str], dict[str, list[str]]]:
@@ -451,6 +481,10 @@ def load_app(root: Path) -> App:
         raise LeanBspError(f'{path}: missing app.sources: an application gives its sources, an archive '
                            '([app.build]), or both')
     sources = _get(app, 'sources', path, 'app', dict, {})
+    unknown = sorted(set(sources) - set(APP_SOURCES_KEYS))
+    if unknown:
+        raise LeanBspError(f'{path}: unknown key(s) in app.sources: {", ".join(unknown)}; '
+                           f'known: {", ".join(APP_SOURCES_KEYS)}')
     files = _str_list(sources, 'files', path, 'app.sources', [])
     if not files and lib is None:
         raise LeanBspError(f'{path}: app.sources.files is empty')
@@ -463,10 +497,12 @@ def load_app(root: Path) -> App:
     defines = _str_list(sources, 'defines', path, 'app.sources', [])
     for d in defines:
         _split_define(d, f'{path}: app.sources.defines')
+    contract_version = _get(app, 'lean_bsp_contract_version', path, 'app')
+    cflags, cflags_by_cpu = _app_cflags(sources, path, contract_version)
     return App(
         root=root,
         name=_get(app, 'name', path, 'app'),
-        contract_version=_get(app, 'lean_bsp_contract_version', path, 'app'),
+        contract_version=contract_version,
         version=_get(app, 'version', path, 'app', str, '0.0.0'),
         default_bsp=_get(app, 'default_bsp', path, 'app', str, None),
         requires=_primitives(_get(app, 'requires', path, 'app', dict, {}), path, 'app.requires'),
@@ -477,6 +513,8 @@ def load_app(root: Path) -> App:
         lib=lib,
         link_flags=link_flags,
         link_flags_by_cpu=link_flags_by_cpu,
+        cflags=cflags,
+        cflags_by_cpu=cflags_by_cpu,
     )
 
 

@@ -137,6 +137,7 @@ def build(ctx: Context, cli_defines: list[str]) -> dict:
         'linker_script': str(app.linker_script) if app.linker_script else None,
         'lib': str(lib) if lib else None,
         'link_flags': app.link_flags_for(ctx.target.cpu) if lib else [],
+        'cflags': app.cflags_for(ctx.target.cpu),
     }
     app_json_path = meta / APP_JSON
     app_json_path.write_text(json.dumps(app_json, indent=2) + '\n', encoding='utf-8')
