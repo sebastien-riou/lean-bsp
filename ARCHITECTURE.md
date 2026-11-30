@@ -978,8 +978,8 @@ Steps:
    to core 0, routed to its NMI on the Cortex-M33. `linker/default.ld`
    keeps including pico-sdk's `memmap_default.ld`, so code an application
    puts in `.time_critical.*` runs from RAM on either core. A helper-check
-   application (now `helper-check/` in lean-app-hello-world, for every BSP
-   that offers helpers):
+   application (now `checks/helper-check` in this repository, for every
+   BSP that offers helpers):
    - a counter both cores increment atomically, and a ping-pong through
      shared RAM, both ways woken by SEV, with objects in the caller's
      stack frames;
@@ -1676,7 +1676,9 @@ lean-bsp/
       cmake_generic.py      # later phase: the legacy repos' shared CMake scaffold
     data/
       registry.toml         # built-in known-BSP list
-      contract/<version>/bsp_api.h  # canonical header, one directory per contract version (1.0 to 1.3)
+      contract/<version>/bsp_api.h  # canonical header, one directory per contract version (1.0 to 1.6)
+  checks/                   # board checks, applications a BSP runs on its board (not in the package)
+    helper-check/           # helper cores (contract 1.6): build-lib, then lbsp build-load-run
   test/
     conftest.py             # a throwaway workspace: an app repo next to a cloned fake BSP
     test_manifest.py
@@ -1686,6 +1688,7 @@ lean-bsp/
     test_cli.py             # every command end to end against the fake BSP
     test_fetch.py           # fetch from a local git repository, no network
     test_linux_host.py      # hello-world on the real ../lean-bsp-linux-host, when cloned and gcc exists
+    test_checks.py          # the board checks' manifests still load, and helper-check needs helpers
     fixtures/fake-bsp/{bsp.toml,bsp_cli.py}
 ```
 

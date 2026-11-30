@@ -75,14 +75,14 @@ cm-trace traces on `nucleo-f207` through contract 1.1's cycle timer, with traces
 project's; lean-ftl runs on its boards in place of its two old board repositories; crypto-benchmark links its
 prebuilt per-CPU archive through `[app.build]` on `nucleo-u5a5`, `numaker-m5531` and both `pico2` targets.
 Contract 1.6 adds helper cores, other cores of the application's CPU it can hand work to: `pico2` offers its
-second core on both targets, checked with lean-app-hello-world's `helper-check`, and crypto-benchmark runs its
-two-core sets on it. Not implemented yet: `[app.build]`'s command form and `lean-bsp registry add`.
+second core on both targets, checked with [`checks/helper-check`](checks/helper-check/README.md), and
+crypto-benchmark runs its two-core sets on it. Not implemented yet: `[app.build]`'s command form and `lean-bsp registry add`.
 
 ## related repostories
 They are cloned at the same level as this one.
 
 - [`lean-bsp-linux-host`](https://github.com/sebastien-riou/lean-bsp-linux-host): the linux-host BSP
-- [`lean-app-hello-world`](https://github.com/sebastien-riou/lean-app-hello-world): minimal example of a cross platform project using this framework, and the report every new BSP is checked with; its `helper-check` application checks a BSP's helper cores
+- [`lean-app-hello-world`](https://github.com/sebastien-riou/lean-app-hello-world): minimal example of a cross platform project using this framework, and the report every new BSP is checked with
 - Board BSPs: [`lean-bsp-nucleo-f207`](https://github.com/sebastien-riou/lean-bsp-nucleo-f207),
   [`lean-bsp-nucleo-l552`](https://github.com/sebastien-riou/lean-bsp-nucleo-l552),
   [`lean-bsp-nucleo-u5a5`](https://github.com/sebastien-riou/lean-bsp-nucleo-u5a5),

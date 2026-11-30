@@ -1,0 +1,23 @@
+#!/bin/sh
+# build-lib <bsp> <target>: out/<cpu>/libhelper.a, helper_lib.c compiled with -flto by the target's
+# compiler and flags and archived with its gcc-ar, as `lbsp capabilities --json` names them, the
+# way crypto-benchmark builds its library's archive. Set CROSS_COMPILE first when the compiler on
+# PATH is not the one you mean. LBSP replaces the lbsp command (e.g. LBSP="python3 -m leanbsp").
+set -e
+cd "$(dirname "$0")"
+[ $# -eq 2 ] || { echo "usage: $0 <bsp> <target>" >&2; exit 2; }
+caps=$(${LBSP:-lbsp} capabilities --bsp "$1" --json)
+eval "$(printf '%s' "$caps" | python3 -c '
+import json, shlex, sys
+caps = json.load(sys.stdin)
+t = next((t for t in caps["targets"] if t["name"] == sys.argv[1]), None)
+if t is None: sys.exit("no target " + sys.argv[1])
+if not t["cc"]: sys.exit("no compiler: " + str(t["toolchain_problem"]))
+print("CC=" + shlex.quote(t["cc"]), "AR=" + shlex.quote(t["ar"]), "CPU=" + shlex.quote(t["cpu"]),
+      "CFLAGS=" + shlex.quote(" ".join(t["cflags"])), "BSP_DIR=" + shlex.quote(caps["path"]))' "$2")"
+[ -f "$BSP_DIR/include/bsp_api.h" ] || { echo "no $BSP_DIR/include/bsp_api.h" >&2; exit 1; }
+mkdir -p "out/$CPU"
+$CC $CFLAGS -O2 -Wall -flto -ffat-lto-objects -I. -I"$BSP_DIR/include" -c helper_lib.c -o "out/$CPU/helper_lib.o"
+rm -f "out/$CPU/libhelper.a"
+$AR rcs "out/$CPU/libhelper.a" "out/$CPU/helper_lib.o"
+echo "built out/$CPU/libhelper.a with $CC"

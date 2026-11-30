@@ -1,0 +1,18 @@
+[app]
+name = "helper-check"
+lean_bsp_contract_version = "1.6"
+version = "0.1.0"
+
+[app.requires]                       # NVM region 0 is used when the BSP has one, not required
+uart = true
+cpu_cycle_counter = true
+helper_cores = true
+
+[app.sources]
+files = ["app_main.c"]
+include_dirs = ["."]
+defines = []                         # HC_MASKED=1, HC_FAULT=1 or 2 (README.md)
+
+[app.build]
+lib = "out/{cpu}/libhelper.a"        # ./build-lib <bsp> <target>: helper_lib.c, compiled with -flto
+link_flags = ["-flto"]

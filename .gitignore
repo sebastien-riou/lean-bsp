@@ -7,3 +7,6 @@ dist/
 .ruff_cache/
 .mypy_cache/
 git_ignore/
+
+# archives the board checks build before lean-bsp links them (checks/*/build-lib)
+checks/*/out/
