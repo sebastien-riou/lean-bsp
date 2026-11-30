@@ -454,6 +454,18 @@ events, a parked helper that sleeps, faults) are in §3, "Helper cores".
 1.6 only adds to 1.5: `APP_FAULT_HELPER` comes after the existing reasons,
 so their values stay, and `bsp_heap.c` is unchanged.
 
+A board BSP compiles the application's sources with `-ffunction-sections
+-fdata-sections` and links with `--gc-sections`, as lean-bsp's `gcc`
+backend (§5) and pico-sdk do, so that code the application compiles in
+but never calls costs nothing. Helpers make that matter: glue that
+defines `app_helper_main` and starts a helper is compiled for every target
+that has one, and a one-core run never calls it. Without those flags the
+linker keeps all of it, `bsp_helper_start` and what that brings in too:
+on the Pico 2, pico-sdk's launch of core 1, 0.6 to 0.8 KB of flash, plus
+the stack the glue reserves. lean-bsp-pico2 compiled the application's
+sources without them until 2026-11-30. `linux-host`, which has no helpers
+and where size matters little, does without.
+
 ### The glue sequence
 
 The entire contract surface inside `main()` is four lines, owned by the BSP:
@@ -1000,13 +1012,39 @@ Steps:
    measurement sees interference: a helper spinning in flash makes code in
    flash 6.8 % slower on the Cortex-M33 and 7.7 % on the Hazard3, one
    spinning in RAM makes code in RAM 4.5 % and 3.1 % slower, and one asleep
-   in WFE costs nothing. The one-core benchmark by crypto-benchmark's
-   session is still to come. One lesson for tests: with interrupts masked
-   the Pico 2 serves USB only while it prints, so a firmware that masks at
+   in WFE costs nothing. One lesson for tests: with interrupts masked the
+   Pico 2 serves USB only while it prints, so a firmware that masks at
    once may miss the reset lean-bsp's `run` sends just after a flash.
+
+   crypto-benchmark's one-core benchmark (2026-11-30), both targets: 10
+   calls of 7 libraries, 34 operations, two rounds on each BSP,
+   interleaved. Stack and heap are identical in every trial, and the
+   benchmarked code is identical apart from its addresses: the BSP's
+   growth moves it in flash (+152 bytes of code on the Cortex-M33, +84
+   or +86 on the Hazard3). The run-to-run spread is at most 0.09 % per
+   operation. Most changes stay within 0.05 %; a few calls whose code
+   runs from flash shift by up to 0.43 %, either way, well beyond the
+   spread. That is placement in the XIP cache, which any change of the
+   BSP's size brings, not a cost of the helper: for one core the 1.6 BSP
+   is neutral, and an application moving to it may see figures of code
+   in flash move by a few tenths of a percent.
 3. crypto-benchmark's side, by its session: core sets from
    `capabilities --json`, the glue's `app_helper_main` handing over to the
    library, and the helper's stack in the footprint.
+
+   Done on the Pico 2 (2026-11-30): crypto-benchmark offers `cortex-m33`,
+   `2xcortex-m33`, `rv32imcb` and `2xrv32imcb` there. Its glue's
+   `app_helper_main` calls the entry point and argument a library hands
+   over through `ctx`, and the library's helper stack is its own static
+   array, so it counts in the footprint. The application stays at
+   contract 1.5, so the 1.5 BSPs still serve it. It compiles its helper
+   glue only for a set of several cores, so its one-core firmwares stayed
+   byte for byte as they were; on the Pico 2, §1's rule on sections now
+   makes that unnecessary. On two Cortex-M33 cores, a private library's
+   ML-DSA-87 takes 21 % to 30 % fewer cycles than on one for each
+   operation it splits across the cores, within 0.7 points of the same
+   library on crypto-benchmark's earlier Pico 2 firmware. Helper faults
+   and two Hazard3 cores were not exercised: no library uses them yet.
 
 The helper's fault handling and the stack's owner were decided on
 2026-11-29. The same day crypto-benchmark's session checked the draft
