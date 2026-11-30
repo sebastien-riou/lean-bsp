@@ -618,9 +618,10 @@ pico-sdk variables (`rv32imcb` → `PICO_PLATFORM=rp2350-riscv`,
 per target rather than building both in one tree. No code explicitly parks
 or disables the sibling core — it simply stays in its boot-time reset state
 because the app never calls the pico-sdk's `multicore_launch_core1()`.
-`../crypto-benchmark/hardware-platforms/rp2350.py` already models this at the
+crypto-benchmark's `hardware-platforms/rp2350.py` modelled this at the
 tooling level as one board offering two selectable `sw_targets()`
-(`cortex-m33`, `rv32imcb`). This case maps directly onto the
+(`cortex-m33`, `rv32imcb`); its successor, `pico2.py`, takes them from
+lean-bsp. This case maps directly onto the
 `[[bsp.targets]]` array defined in §5, since each entry carries its own
 `toolchain`, `cpu` and `cflags`.
 
@@ -977,7 +978,8 @@ Steps:
    to core 0, routed to its NMI on the Cortex-M33. `linker/default.ld`
    keeps including pico-sdk's `memmap_default.ld`, so code an application
    puts in `.time_critical.*` runs from RAM on either core. A helper-check
-   application:
+   application (now `helper-check/` in lean-app-hello-world, for every BSP
+   that offers helpers):
    - a counter both cores increment atomically, and a ping-pong through
      shared RAM, both ways woken by SEV, with objects in the caller's
      stack frames;
@@ -1102,12 +1104,15 @@ winner.
 ### Process-boundary contract, not import-boundary
 
 lean-bsp never imports a BSP's Python code in-process, and it never mandates
-a shared build backend. This generalizes the closest existing prior art —
-`../crypto-benchmark/hardware-platforms/{stm32u5,rp2350,m5531}.py`,
-where each board already exposes `sw_targets()`/`build_cmd()`/`load_cmd()`/`run_cmd()`
-functions that *describe* a subprocess command rather than running vendor
-logic in-process. The m5531 helper's `run_cmd()` still carries, commented
-out since its `./run` script became scriptable, an
+a shared build backend. This generalizes the closest prior art,
+crypto-benchmark's `hardware-platforms/{stm32u5,rp2350,m5531}.py` (until
+crypto-benchmark cab6524 replaced them with
+`hardware-platforms/{nucleo-u5a5,numaker-m5531,pico2}.py` on
+`leanbsp_platform.py`, which drive lean-bsp), where each board exposed
+`sw_targets()`/`build_cmd()`/`load_cmd()`/`run_cmd()` functions that
+*describe* a subprocess command rather than running vendor logic
+in-process. The m5531 helper's `run_cmd()` still carried, commented out
+since its `./run` script had become scriptable, an
 `input("Start the firmware manually ... then press ENTER")` fallback from
 when that board's run step needed a human.
 
@@ -2202,9 +2207,13 @@ g. The differences are checked (step 5).
 So the baseline is taken in state c, not at the commits step 3 was pushed
 at.
 
-Where the migration stands: d to g done, and steps 7 and 8 below
-(2026-11-28); the owner pushes step 7 and archives the three board
-repositories.
+Where the migration stands: done. d to g, and steps 7 and 8 below, were
+done on 2026-11-28. On 2026-11-30 the owner pushed step 7 and archived the
+three board repositories on GitHub, once their READMEs said plainly that
+they are deprecated (`crypto-benchmark-stm32u5` cb6c9ff,
+`crypto-benchmark-m5531` 9a73676, `crypto-benchmark-rp2350` cdfc447);
+crypto-benchmark b827647 pins lean-bsp ac2a4a3 and `lean-bsp-pico2`
+3079783.
 
 d. The 'before' round, at crypto-benchmark db0a45a (state c's dc8baf5,
    the M5531 loaded through lean-hwbridge as the other two boards were),
@@ -2371,9 +2380,12 @@ crypto-benchmark on 2026-11-21; the U5A5 stack in SRAM1, measured about
   `../lean-ftl/target/stm32/stm32u5-accessors.c` — the NVM function-pointer
   contract and the `LFTL_ACCESSORS` inversion to fix during the lean-ftl
   migration.
-- `../crypto-benchmark/hardware-platforms/{stm32u5,rp2350,m5531}.py`,
-  `../crypto-benchmark/benchmark.py` — the closest existing prior art for the
-  per-BSP Python adapter contract.
+- `../crypto-benchmark/benchmark.py` and, until crypto-benchmark cab6524,
+  `hardware-platforms/{stm32u5,rp2350,m5531}.py` — the closest prior art
+  for the per-BSP Python adapter contract; their successors,
+  `../crypto-benchmark/leanbsp_platform.py` and
+  `hardware-platforms/{nucleo-u5a5,numaker-m5531,pico2}.py`, drive
+  lean-bsp.
 - `../crypto-benchmark/setup_manifest.py`, `../crypto-benchmark/initial-setup`
   — the closest existing prior art for the registry and `fetch`.
 - `../{cm-trace,crypto-benchmark,lean-ftl}/cmake/{generic_binary.cmake,git_version.cmake}`,
