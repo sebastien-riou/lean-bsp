@@ -68,9 +68,9 @@ Run the tests with `python3 -m pytest test`.
 
 ## Status
 
-Phase 1 of the migration plan (ARCHITECTURE.md §6) is done: hello-world runs end to end on `linux-host` and
-on all six board targets (through [lean-hwbridge](https://github.com/sebastien-riou/lean-hwbridge) for the
-boards), and debugs in STM32CubeIDE on `nucleo-f207`. The three legacy projects are now lean-bsp applications:
+hello-world runs end to end on `linux-host` and on every board target (through
+[lean-hwbridge](https://github.com/sebastien-riou/lean-hwbridge) for the boards), and debugs in STM32CubeIDE on
+`nucleo-f207`. The three legacy projects are lean-bsp applications, their old board repositories archived:
 cm-trace traces on `nucleo-f207` through contract 1.1's cycle timer, with traces identical to its old board
 project's; lean-ftl runs on its boards in place of its two old board repositories; crypto-benchmark links its
 prebuilt per-CPU archive through `[app.build]` on `nucleo-u5a5`, `numaker-m5531` and both `pico2` targets.

@@ -1,28 +1,27 @@
 # lean-bsp Architecture
 
-This document turns the concept in [README.md](README.md) into a concrete,
-implementable design. It is grounded in a close reading of the three legacy
-project families, whose repos sit next to this one as siblings — the core
-repos `../cm-trace`, `../crypto-benchmark` and `../lean-ftl`, and their
-per-board BSP repos named `<project>-<board>` (e.g. `../cm-trace-stm32f207`,
-`../crypto-benchmark-rp2350`). They all share the pattern described in
-[CLAUDE.md](CLAUDE.md):
-a generic core library buildable for several CPU types, plus project-specific
-BSP repos (one per board) that implement the missing hardware functions and
-own the startup file and `main()`. That pattern scales across boards but not
-across projects — a BSP repo is tied to one project, and every core repo
-re-implements the same per-CPU build scaffolding.
+This document turns the concept in [README.md](README.md) into a concrete
+design. It started from three project families, `../cm-trace`,
+`../crypto-benchmark` and `../lean-ftl`, which shared the pattern described
+in [CLAUDE.md](CLAUDE.md): a generic core library buildable for several CPU
+types, plus project-specific BSP repos (one per board, named
+`<project>-<board>`) that implemented the missing hardware functions and
+owned the startup file and `main()`. That pattern scales across boards but
+not across projects — a BSP repo is tied to one project, and every core repo
+re-implements the same per-CPU build scaffolding. All three are lean-bsp
+applications now, and their old board repositories are archived.
 
 lean-bsp inverts the relationship: the **application** becomes the generic,
 portable artifact (a library with a small number of unimplemented/weak
 symbols), and the **BSP** becomes the reusable, project-agnostic piece that
 owns `main()`, the startup file, the linker script, and the hardware
-primitives — shared across any application that needs that board.
-
-Two sibling repos already exist as placeholders for this model:
-`lean-bsp-linux-host` (currently just `README.md`/`LICENSE`) and
-`lean-app-hello-world` (`app_main.c`: a stub `app_main()` that prints and
-returns). The design below is written to be consistent with both.
+primitives — shared across any application that needs that board. The
+split follows one rule: the vendor-generated HAL configuration, clock tree,
+pin mux, CMSIS headers, startup file and memory map are the board's, and so
+are silicon sequences such as a flash controller's erase and program;
+anything that encodes what the firmware *does* (test loops, benchmark
+calls, which NVM regions an application uses and how) is the
+application's.
 
 ## 1. The BSP ↔ application contract
 
@@ -210,9 +209,8 @@ may read and rewrite; the interrupted registers are out of its reach, the
 one thing it has on Cortex-M and not there. The entry is fixed code, so the
 contract's one-cycle step holds: `pico2` checks it on its Hazard3 cores
 and its Cortex-M33, which share one timer, the RP2350's RISC-V platform
-timer (64 bits, so any 32-bit count). All the phase-1
-BSPs moved to 1.1; `nucleo-f207`, `nucleo-u5a5` (both on TIM5) and `pico2`
-(both targets) offer the cycle timer so far.
+timer (64 bits, so any 32-bit count). `nucleo-f207`, `nucleo-u5a5` (both
+on TIM5) and `pico2` (both targets) offer the cycle timer so far.
 
 ### NVM regions (1.2)
 
@@ -498,6 +496,14 @@ resume execution, since the BSP owns the vector table and the decision of
 what "recovery" means for that board. `pc` is the address of the faulting
 instruction where the BSP can tell, else 0: on Cortex-M the PC the core
 stacked, which only an entry in assembly can find; on RISC-V `mepc`.
+lean-bsp makes test and demo firmware, so a BSP reports a fault and stops;
+it does not recover. The STM32 BSPs report a flash ECC double error's NMI
+the same way.
+
+On an Arm core with an FPU, the FPU is on before `bsp_init` (CMSIS
+`SystemInit` or the startup code on the STM32s and the M5531, pico-sdk's
+per-core runtime initialisation on the Pico 2), so code built for
+`softfp` or `hard` may use it from `app_init` on.
 
 ## 2. Linker script decomposition
 
@@ -806,8 +812,8 @@ flash_write = false
 
 ### Helper cores (contract 1.6)
 
-*Checked with crypto-benchmark's session on 2026-11-29. Contract 1.6 is in
-lean-bsp (step 1 below); no BSP implements it yet.*
+*Checked with crypto-benchmark's session on 2026-11-29; done on the Pico 2
+and used by crypto-benchmark since 2026-11-30 (the steps below).*
 
 crypto-benchmark benchmarks a library on a *core set* (`cortex-m33`,
 `2xcortex-m33`, ...): the library is called on the first core, where time
@@ -910,7 +916,7 @@ The rules around it:
   RAM for work that will never come, so the BSP interrupts it: at once
   where the chip lets one core interrupt the other in a way the
   application cannot mask (on the Pico 2's Cortex-M33s, the SIO's
-  interrupt routed to the NMI, to confirm in step 2), else at the
+  interrupt routed to the NMI, confirmed in step 2), else at the
   application core's next tick or helper call. `APP_FAULT_HELPER` follows
   `APP_FAULT_UNKNOWN`, so the earlier values stay; which helper faulted is
   not told, the first boards having one.
@@ -1089,6 +1095,12 @@ generated files in `../cm-trace-stm32f207`:
   project remains one single project, openable and debuggable with vendor
   tools exactly as the README requires.
 
+Debugging works that way today: `nucleo-f207`'s firmware, built by
+lean-bsp, debugs in STM32CubeIDE 2.0.0, which imports the ELF and finds the
+application's, the BSP's and the HAL's sources through its debug
+information (that BSP's README has the steps). The IDE debugs; lean-bsp
+keeps building.
+
 The contract itself is pure C — one header plus a handful of `.c`/`.ld`
 files — with no build-system dependency baked in (unlike lean-ftl's
 `LFTL_ACCESSORS` CMake-variable selection, which forces a specific build
@@ -1216,7 +1228,7 @@ requires a BSP to use them:
 - `board` answers the four verbs around a description of the board (its
   title, and how to flash and run it by hand) and a build function:
   results, the build directory's state, and `load`/`run` through
-  lean-hwbridge. All the phase-1 board BSPs are built on it; their
+  lean-hwbridge. All the board BSPs are built on it; their
   `bsp_cli.py` is the board's data plus, for pico2, its CMake step.
 - `gcc` is the plain gcc build four of them share: the BSP's sources and
   the application's compiled in parallel with the target's `cflags`, linked
@@ -1691,709 +1703,3 @@ lean-bsp/
     test_checks.py          # the board checks' manifests still load, and helper-check needs helpers
     fixtures/fake-bsp/{bsp.toml,bsp_cli.py}
 ```
-
-## 6. Migration strategy
-
-### Order: hello-world → cm-trace → lean-ftl → crypto-benchmark
-
-**hello-world** ensure the general flow is convenient enough. Allow to check
-all the boards we will need fit into the BSP pattern: `nucleo-u5a5`,
-`nucleo-l552`, `nucleo-f207`, `numaker-m5531`, and `pico2` with both its
-`cortex-m33` and `rv32imcb` targets.
-
-To actually prove that fit, hello-world exercises every mandatory primitive
-— UART, LED, button, cycle counter, CPU frequency, delay, cache clear, heap
-usage and reset — and prints a report of what each returned. Phase 1 is
-done when:
-
-1. `lbsp build-load-run` prints that report on `linux-host` and on all six
-   board targets above;
-2. `lbsp check` rejects a BSP that lacks a primitive the application
-   requires, and one whose `include/bsp_api.h` differs from the canonical
-   header;
-3. one board's firmware is opened and debugged in its vendor IDE, from the
-   BSP's own project.
-
-All three are met: the report on all seven targets, `lbsp check`'s
-rejections under test, and `nucleo-f207` debugged in STM32CubeIDE 2.0.0,
-which imports the ELF lean-bsp builds and finds the application's, the
-BSP's and the HAL's sources through its debug information (that BSP's
-README has the steps). The IDE debugs; lean-bsp keeps building.
-
-Phase 1 covered applications given as source files only. `[app.build]`
-arrived, in its prebuilt form, with crypto-benchmark (§5); its command form
-and `lean-bsp registry add` wait for the phases that need them; `[[bsp.cores]]`
-arrived with the first board that has companion code (§3).
-
-**cm-trace** It has only one real BSP (`cm-trace-stm32f207`), and its
-existing override mechanism — weak `cmtrace_com_tx`/`cmtrace_com_rx`/
-`cmtrace_clear_caches`, link-order-based `cmtrace_timer_*` — maps closely
-onto the new contract already, with no CMake-variable inversion to undo and
-no pre-existing stale build state to untangle first. It gives the highest
-learning value per unit of risk: it forces solving the two hardest general
-problems (turning a "library others link" into a library that owns
-`app_main`, and proving a genuinely generic BSP can replace a
-project-specific one) without simultaneously fighting build-system
-pluralism or a packaged-distribution pipeline.
-
-**lean-ftl** Its release/dist model
-(`get-lean-ftl`/`get-local-lean-ftl` → `lean-ftl-dist/{debug,minSizeRel}`)
-is the closest existing prior art to lean-bsp's fetch mechanism, so porting
-it feeds directly into hardening that part of the design. It also produces
-a real, reusable `lean-bsp-nucleo-u5a5` — `crypto-benchmark-stm32u5` and
-`lean-ftl-stm32u5` were confirmed by diffing their `.ioc`/linker/startup
-files to be the *same physical Nucleo board* (`NUCLEO-U5A5ZJ-Q`), just
-regenerated at two different CubeMX versions (6.16.1 vs 6.11.1) — so this
-migration is the first concrete proof that one generic BSP can serve two
-unrelated applications. Drop support for ch32v307.
-
-**crypto-benchmark** It has the most CPUs, the most existing BSPs,
-and the most build-system diversity (a plain STM32CubeMX-generated Makefile
-for stm32u5, CMake + the Raspberry Pi Pico SDK for rp2350, a hand-written
-Makefile over CMSIS-Toolbox packs for m5531). Despite that diversity, all
-three BSPs consume the core the same way: they link the per-CPU static
-library the core CMake emits
-(`../crypto-benchmark/build/<cpu>/libcrypto-benchmark.a`, built with LTO
-objects, so each BSP links with `-flto`). That maps directly onto
-`[app.build]` (§5): `benchmark.py` keeps running `buildit`, with the CPU,
-flags and compiler of the BSP target it reads from `lbsp capabilities --json`
-instead of its own `target/<cpu>.cmake`, and `app.toml` names the archive. lean-benchmark's board hooks become one-line
-application-side shims over `bsp_api.h` (`LBMK_get_cpu_timestamp` →
-`bsp_cycle_count`, `LBMK_clear_caches` → `bsp_clear_caches`, the heap hooks →
-`bsp_heap_usage_reset`/`bsp_heap_usage`), and `benchmark.py`'s
-`find-uart` step becomes the `com_device` that `run` reports. By the time
-this migration starts, `lean-bsp-nucleo-u5a5` already exists from the lean-ftl
-migration, so most of the work is *consuming* an already-proven BSP rather
-than a fresh board bring-up.
-
-### What moves where, per repo
-
-The general rule: CubeMX-generated HAL configuration, clock tree, pin mux,
-CMSIS headers, the startup file, and the linker script's memory map are
-board concerns and move into the new generic BSP. Anything that encodes
-what the firmware actually *does* — test loops, benchmark harness calls,
-which NVM regions get registered — becomes the restructured core repo's
-`app_main`.
-
-Concretely for `stm32u5` (the board shared across two projects): reusable
-as-is into a single `lean-bsp-nucleo-u5a5` — the CMSIS/HAL/Nucleo `Drivers/`
-tree, `startup_stm32u5a5xx.s`, the `.ld` memory map, `SystemClock_Config()`
-and related bring-up, and — moved wholesale out of lean-ftl's
-`target/stm32/stm32u5-accessors.c` — the STM32U5 flash-controller
-erase/write sequence, since that's a silicon concern, not an application
-one. Likewise moved out of `crypto-benchmark-stm32u5`: the ICACHE/DCACHE
-invalidation in its `LBMK_clear_caches` (becoming `bsp_clear_caches`) and
-the heap high-water-mark tracking in its `Core/Src/sysmem.c` (becoming
-`bsp_heap_usage`). Staying application-side: crypto-benchmark's `hw_info[]` instrumentation
-array, lean-ftl's `test_callbacks(); test_main();` harness call, and the
-decision of which `lftl_ctx_t` function pointers get registered with what
-region geometry.
-
-Concretely for the `cm-trace-stm32f207` pilot: reusable as-is into
-`lean-bsp-nucleo-f207` — CMSIS/HAL drivers, `startup_stm32f207xx.s`, the
-linker script, `SystemClock_Config()`/peripheral init, the UART3-based
-`__io_putchar`/`__io_getchar`, the LED on/off calls, the
-`cmtrace_clear_caches` implementation (becoming `bsp_clear_caches`), and the TIM5-based
-timer implementation that today overrides `dwt.c`'s DWT-based default by
-link order (this becomes the BSP's cycle-counter primitive; the DWT-based
-default itself is a reasonable candidate for a shared "if the BSP doesn't
-provide one, fall back to ARM DWT" convenience in lean-bsp, worth revisiting
-once the pilot is underway). Staying application-side: the actual trace-loop
-test payload currently invoked from `main()`.
-
-### Incremental path
-
-Legacy core repos keep working during a transition window rather than being
-rewritten in one step: cm-trace's existing `TARGET_CPU`-parameterized CMake
-target keeps building unmodified for the old `cm-trace-stm32f207` BSP, while
-a new `app_main`-based build target is added alongside it in the same repo.
-New boards or projects adopt lean-bsp immediately, with no exceptions, even
-before a given legacy migration is finished. Old BSP repos are retired
-opportunistically, prioritized by which boards already have (or will soon
-gain, per the order above) a generic-BSP replacement. Shared scaffolding files
-(`gcc-arm-none-eabi.cmake`, `git_version.cmake`, and similar) are deleted
-from a legacy repo only after that repo's app-lib build is validated via
-lean-bsp's own tooling — never delete-then-fix.
-
-### The cm-trace pilot: definition of done
-
-1. `cm-trace` is restructured to expose `app_main()` (wrapping the
-   `cmtrace_trace_loop()` payload that `../cm-trace-stm32f207/Core/Src/main.c`
-   invokes today) and to declare its weak-symbol
-   needs (`cmtrace_com_tx`/`cmtrace_com_rx`/`cmtrace_clear_caches`,
-   `cmtrace_timer_*`) via `app.toml`. The old `libcmtrace` CMake target
-   keeps building unmodified during the transition window.
-2. `lean-bsp-nucleo-f207` is created as a project-agnostic repo: CubeMX
-   bring-up, the modular `linker/` fragment set, the four-line `main()`
-   glue, `bsp.toml` + `bsp_cli.py`, and implementations of the UART3, LED,
-   TIM5-based cycle-counter, and cache-clear (`bsp_clear_caches`)
-   primitives. It contains
-   no mention of "cmtrace" anywhere in its source.
-3. `cm-trace-stm32f207` (the old project-specific repo) is retired, replaced
-   by `lean-bsp-nucleo-f207` plus the restructured cm-trace app-lib, built
-   through the lean-bsp CLI.
-4. **Cross-reuse proof:** the same, unmodified `lean-bsp-nucleo-f207` also
-   builds successfully against `lean-app-hello-world`, once
-   `lean-bsp-linux-host` and the hello-world app are far enough along for
-   this to be meaningful. This is the concrete, falsifiable test that the
-   BSP is genuinely generic rather than merely relocated: if any
-   board-specific tweak were needed to make the second application build,
-   the split was done wrong.
-5. **Regression check:** the cm-trace app-lib built against
-   `lean-bsp-nucleo-f207` reproduces the same cycle-count trace behavior as
-   the legacy `cm-trace-stm32f207` — at minimum, a byte-for-byte comparison
-   of UART output against a captured legacy-firmware baseline.
-6. The scaffolding-duplication eliminated by this migration (file/line
-   count of `lean-bsp-nucleo-f207` versus the sum of the old per-project BSP
-   boilerplate it replaces) is written up here or in a migration log, as
-   the quantifiable evidence for the drawback CLAUDE.md originally called
-   out.
-
-Where the pilot stands:
-
-1. Done. cm-trace has an `app.toml` and one 59-line glue file,
-   `lean-bsp/cmtrace_lean_bsp.c`, which maps its support functions onto
-   `bsp_api.h` and runs `cmtrace_trace_loop` from `app_main`; it builds
-   `libcmtrace` without `dwt.c`. The CMake build of `libcmtrace` is
-   untouched. Its timer needs became contract 1.1's cycle timer (§1).
-2. Done. `lean-bsp-nucleo-f207` offers the cycle timer on TIM5; its source
-   does not mention cmtrace. The cycle counter stays the DWT, which counts
-   the same core clock.
-3. Done. `cm-trace-stm32f207` is archived; its README says it is
-   deprecated and points to cm-trace's lean-bsp build on
-   `lean-bsp-nucleo-f207`.
-4. Done, on hardware: hello-world runs on the same `lean-bsp-nucleo-f207`.
-5. Done, adapted. A byte-for-byte comparison of the UART stream cannot hold:
-   it carries absolute addresses, which move with the link layout. The
-   comparison is of the decoded traces instead: every column of
-   `cmtrace-dump` but the address (opcode, cycles, first and last cycle,
-   function, call events), for `umul64` with each operand size and `loop64`
-   with 4, 32 and 256 iterations (up to 4,104 instructions, 4,628 cycles).
-   They are identical. The baseline is the committed `cm-trace-stm32f207`
-   with the committed cm-trace, its library built `-Og` like lean-bsp's
-   build so both trace the same machine code; captures went through
-   lean-hwbridge's `serial pty`.
-6. The numbers. The legacy per-project BSP was 26 files and 4,016 lines,
-   plus 846 driver files (27.8 MB tracked; the 63 MB first given here also
-   counted the prebuilt libraries git ignores in its `Drivers/CMSIS/Lib/`).
-   Under lean-bsp, cm-trace's own board
-   support is 2 files and 80 lines (`app.toml` and the glue); the board
-   support itself lives once, in `lean-bsp-nucleo-f207` (24 files and 3,779
-   lines, plus 170 driver files, 8.8 MB), shared by every application that
-   runs on that board, hello-world already among them.
-
-Once this checklist is green, the same structure — repo restructure, generic
-BSP repo, retirement of the old BSP, cross-app reuse proof, regression
-check — repeats for `lean-ftl` (with `lean-bsp-nucleo-u5a5` as its milestone
-board) and then `crypto-benchmark`.
-
-### The lean-ftl migration: definition of done
-
-lean-ftl's library is already portable: it reaches the flash only through
-the function pointers of `lftl_nvm_props_t`. What is tied to boards is its
-on-target test firmware: the test library (`liblean-ftl-test`, run by
-`test_callbacks(); test_main(0, NULL, NULL);`), the three hooks it needs
-(`led1`, `button`, `delay_ms`), the STM32U5 and STM32L5 flash accessors that
-`LFTL_ACCESSORS` compiles into the library itself, and two testbench repos,
-`lean-ftl-stm32u5` and `lean-ftl-stm32l5`, which link a release's prebuilt
-libraries. The migration starts from lean-ftl's `chunked-area` branch, whose
-45 tests pass on both boards. Decisions taken: the BSP keeps flash bank 2 out
-of the image and offers it as NVM region 0, every application linking into
-bank 1 (2 MB on the U5A5, 256 KB on the L552); the BSP declares the region's
-geometry, which lean-bsp passes to the application (contract 1.2, above).
-
-1. lean-bsp: contract 1.2, `[[bsp.nvm_regions]]` and the geometry defines,
-   under test.
-2. `lean-bsp-nucleo-u5a5` and `lean-bsp-nucleo-l552` move to 1.2 and offer
-   bank 2 as region 0 (`flash_read`, `flash_erase`, `flash_write`): the
-   flash controller's erase and program sequences move out of lean-ftl's
-   `target/stm32/stm32{u5,l5}-accessors.c` into the BSPs, which mention
-   lean-ftl nowhere. Their linker scripts keep bank 2 out of the image and
-   place `.bsp_nvm0` there, loading nothing there (lean-hwbridge's STM32
-   load still erases the whole flash, bank 2 included).
-3. lean-ftl as a lean-bsp application: an `app.toml` and one glue file that
-   maps the test library's hooks and its `nvm_erase`/`nvm_write`/`nvm_read`
-   onto `bsp_api.h`, takes the geometry from `LEAN_BSP_NVM0_*` instead of
-   `LFTL_STM32U5`/`LFTL_STM32L5`, places the test's flash data in
-   `.bsp_nvm0`, and runs the suite from `app_main`, with `HAS_PRINTF`: a
-   lean-bsp build prints its results. The CMake build and the release stay
-   as they are, for lean-ftl's users on any CPU.
-4. Regression check: `Callbacks test PASS` and `Tests 1 to 45 PASSED` on
-   both boards through lean-bsp, as the testbenches gave at lean-ftl's
-   cd3d0fa (the U5A5 now runs at 160 MHz instead of 4).
-5. Cross-reuse proof: hello-world, and cm-trace on `nucleo-u5a5`, still run
-   on the two BSPs with bank 2 kept out.
-6. The testbench repos are retired as `cm-trace-stm32f207` was (README
-   pointing to the lean-bsp build, then archived by the owner), and
-   lean-ftl drops ch32v307 (its target, toolchain files, build steps and
-   documentation rows).
-7. The numbers: the testbenches' size against the glue's, written up here.
-
-Where the migration stands: complete, every step done.
-
-1. Done: contract 1.2 and `[[bsp.nvm_regions]]`, with their tests.
-2. Done, on hardware: both BSPs offer bank 2 as region 0, the sequences in
-   their `src/bsp_nvm.c`.
-3. Done: lean-ftl's `app.toml`, `lean-bsp/lftl_lean_bsp.c` (about 60
-   lines), and two small changes to the test library's headers (the
-   geometry from `LEAN_BSP_NVM0_*`, the flash data in `.bsp_nvm0`).
-4. Done: `Callbacks test PASS` and `Tests 1 to 45 PASSED` on both boards
-   through lean-bsp. The suite takes about 30 s on the U5A5 at 160 MHz, down
-   from about 7 minutes on the 4 MHz testbench. Beyond the plan, the Pico 2
-   (`pico2`, on its Cortex-M33 and on its Hazard3) and the NuMaker-M5531
-   (`numaker-m5531`, APROM bank 1, one 64-bit program per 8-byte unit) pass
-   too. On the Pico 2: region 0 is the upper 2 MB of its
-   QSPI flash, 8-byte write units without zero overwrite, so the suite's
-   first board run of its no-pinning variant; each unit is programmed on
-   its own (a page program puts all its bytes in flight at once), a write to
-   a destination that does not read erased is refused, and erases are
-   verified, as lean-ftl's flash analysis asks.
-5. Done: hello-world runs on both BSPs and sees the region; cm-trace traces
-   on `nucleo-u5a5` through lean-bsp, and its traces of `umul64` (16- and
-   32-bit operands) and `loop64` (32 iterations, 519 instructions, 633
-   cycles) are identical, every column of `cmtrace-dump`, to those taken
-   with the BSP as it was before the NVM change.
-6. Done. `lean-ftl-stm32u5` and `lean-ftl-stm32l5` are archived; their
-   READMEs say they are deprecated and point to lean-ftl's lean-bsp build
-   on `lean-bsp-nucleo-u5a5` and `lean-bsp-nucleo-l552`. lean-ftl dropped
-   ch32v307 (its target and toolchain files, its build steps, its geometry
-   in the test library, its rows and mentions in the documentation; the
-   Linux simulator keeps the 4 KB/2-byte geometry, the smallest write unit
-   the tests cover).
-7. Done. The numbers, counting tracked files, the drivers apart. The two
-   testbenches were 43 files each, 4,676 lines (U5A5) and 4,904 (L552),
-   plus 103 and 109 driver files (9.9 and 8.6 MB), and linked a lean-ftl
-   release's prebuilt libraries, which they fetched (`get-lean-ftl`):
-   built without `HAS_PRINTF`, they only blinked the LED. Under lean-bsp,
-   lean-ftl's own board support is 2 files and 85 lines (`app.toml` and
-   `lean-bsp/lftl_lean_bsp.c`), plus 16 lines in two headers of its test
-   library, built from source with its results printed. The board support
-   lives in the BSPs, shared: `lean-bsp-nucleo-u5a5` (27 files, 4,217
-   lines, plus 302 driver files, 19.2 MB) and `lean-bsp-nucleo-l552` (27
-   files, 4,260 lines, plus 109 driver files, 8.6 MB) already ran
-   hello-world and cm-trace, and lean-ftl added to each its NVM code, 162
-   and 168 lines (`src/bsp_nvm.c`, `.h`), the flash sequences moved out of
-   lean-ftl's accessors. The Pico 2 then came for 114 lines in
-   `lean-bsp-pico2` and nothing in lean-ftl: a third board and its two
-   cores, for the cost of its flash driver; the NuMaker-M5531 likewise, for
-   141 lines in `lean-bsp-numaker-m5531`.
-
-Left out, and still so: the three board experiments under lean-ftl's
-`test/boards/` (zeros over zeros, torn erase, erase time), which are still
-pasted into a copy of a testbench's `main.c`, now taken from an archived
-repository; and recovery from a flash ECC double error, which would let
-EWLF reads survive one. The two STM32 BSPs report that NMI on UART 0, call
-`app_on_fault`, and stop: lean-bsp makes test and demo firmware, so the
-BSPs do not recover, any more than the testbenches did.
-
-### The crypto-benchmark migration: definition of done
-
-crypto-benchmark's core is a CMake project that `buildit` runs once per
-benchmarked configuration (crypto library, algorithm, parameter set, goal,
-options, core set). One run has two outputs: a flat per-CPU archive,
-`build/<cpu>/libcrypto-benchmark.a` (the core, lean-benchmark and the
-crypto library; fat LTO objects on Arm), which a board repository links
-into its firmware; and a full ELF on crypto-benchmark's own generic target
-(`target/<cpu>/`), which Renode runs and from which the published flash and
-static RAM figures (that ELF's size minus a STUB build's, the STUB being a
-separate generic-only run) and the report of data-dependent timing are
-taken. What is tied to boards is the three board repositories,
-`crypto-benchmark-stm32u5`, `crypto-benchmark-m5531` and
-`crypto-benchmark-rp2350`, whose `main.c` sets up clocks and caches,
-implements lean-benchmark's board hooks (the lean-com byte channel,
-`LBMK_get_cpu_timestamp`, `LBMK_clear_caches`, the platform name, clock and
-cache state in `hw_info`) and calls `lean_benchmark()`; and the three
-`hardware-platforms/*.py` that build, flash and run them for
-`benchmark.py`, through lean-hwbridge from a sandboxed session. The
-migration starts from crypto-benchmark 90a78db and its board repositories
-at 0532475 (stm32u5), b142df4 (m5531) and e3678f9 (rp2350), where heap use
-is already counted the same way on every board (`common/lbmk_heap.c`).
-Decisions taken:
-
-- `benchmark.py` stays the runner, and keeps running `buildit` itself, for
-  the library and for the STUB alike, with the flags and toolchain of the
-  BSP target it reads from lean-bsp: one source of flags for both, and the
-  same path for runs without a board (footprint only, Renode). lean-bsp
-  links the prebuilt archive, loads it and starts it.
-- Results carry BSP names: the BSP, followed by the target for a BSP with
-  several (`nucleo-u5a5`, `numaker-m5531`, `pico2-cortex-m33`,
-  `pico2-rv32imcb`). A deliberate break: the published rounds keep the
-  names they were taken under (`stm32u5`, `rp2350-cortex-m33`, ...).
-- One core per benchmark. The sets of several cores wait for helper cores
-  in lean-bsp; no published result uses them. A private library's
-  two-core goals on the Pico 2 are set aside until then.
-- Heap use is the contract's: 1.4 gives `bsp_heap_usage` the meaning of
-  `common/lbmk_heap.c`.
-- The U5A5 stack stays at the top of SRAM5, where every published round
-  has it.
-- The generic target, the footprint figures, the timing report and Renode
-  stay in crypto-benchmark; lean-bsp gets no Renode BSP.
-
-1. lean-bsp: contract 1.4. `bsp_heap_usage` becomes the most bytes
-   requested from `malloc`, `calloc` and `realloc` and not yet freed since
-   `bsp_heap_usage_reset`, minus those live at the reset; `SIZE_MAX` when a
-   block could not be recorded. A BSP counts it by wrapping the four
-   functions with one implementation that lean-bsp ships next to the
-   header, of which each BSP keeps an identical copy that `lbsp check`
-   verifies, and wraps them no other way: `lean-bsp-pico2` drops pico-sdk's
-   own wrappers (`SKIP_PICO_MALLOC`). Every BSP moves to 1.4. As for 1.3, a
-   minor version although a meaning changes: the old one (how far `_sbrk`
-   moved) served hello-world only, which just prints it. §1's account of
-   the heap primitive is rewritten to match. Contract 1.5 (§1, part
-   numbers) goes in with it, in the same pass over the BSPs: each declares
-   its MCU, its outside parts and what it reserves, and lean-bsp passes
-   them on. Every BSP ends at 1.5.
-2. lean-bsp: `[app.build]` in a prebuilt form. `app.toml` names the
-   archive for each CPU and the link options it needs (`-flto`; on
-   `rv32imcb` `--no-relax-gp`, the PQRV assembly using `gp`), and the BSP
-   links that archive in place of sources; lean-bsp runs no build command
-   of the application's. §5's command form waits until an application needs
-   it, and §5 is rewritten to match. `lbsp capabilities --json`, which
-   gives a target's CPU, flags and toolchain family today, also gives the
-   paths of its compiler and `gcc-ar`: LTO objects link only with the GCC
-   that wrote them, so every BSP,
-   `pico2`'s pico-sdk build included, links with the pinned xPack
-   toolchains. Per configuration, `benchmark.py` then calls
-   `lbsp build-load-run --detach`: it loads through lean-hwbridge, as
-   lean-bsp already does, and returns the com device (`hwbridge:<board>`)
-   without holding it. The firmware waits for lean-benchmark's handshake,
-   so nothing is lost before the host opens it, and nothing resets the
-   board after. Non-interactive, with a non-zero exit on any failure.
-3. crypto-benchmark, before the switch: for every CPU a BSP serves, its
-   generic target and its archive take the BSP target's flags, so the
-   footprint and the timing report describe the code the board runs and
-   the regression check compares only the BSP switch. On Arm, where every
-   library but ST's binary STM32PQC reaches the link as LTO objects, that
-   means `softfp`: the generic startup enables the FPU (lean-benchmark's
-   `setjmp` saves FPU registers). On the Cortex-M55 the FPU flag is
-   `-mfpu=auto`: the whole FPU, double precision included, and
-   Helium (`__ARM_FEATURE_MVE` 3, integer and floating point), which
-   implementations are meant to use: the generic ELF now has the Helium
-   code that only the board firmware had, so the footprint and the timing
-   report describe it. Renode has no Cortex-M55, so that code runs on the
-   board only, and Renode keeps serving the Cortex-M33 and `rv32imcb`. On
-   `rv32imcb` the Zbc, Zbkc and Zbkx extensions go (the Hazard3 has none;
-   no benchmarked library uses them) and Zba comes in, which moves code and
-   cycles; nothing is LTO there, so the libraries built outside
-   crypto-benchmark take the same `-march`. Zcb and Zcmp, which the Hazard3
-   also has, stay out, as in pico-sdk's flags: Renode 1.16 rejects them.
-   One archive per CPU serves every BSP of that CPU, so `pico2`'s spelling
-   of the Cortex-M33 flags is made identical to `nucleo-u5a5`'s (they already
-   select the same multilib and macros). crypto-benchmark also lists the
-   flags in the BSPs' order: an LTO object records its options, and step 5
-   compares objects byte for byte. `crypto-benchmark-stm32u5` masks
-   interrupts while `lean_benchmark()` runs, as the other two boards and
-   the lean-bsp glue do. STM32PQC's `cmox_ll_init` moves out of
-   `crypto-benchmark-stm32u5`'s `main.c` into crypto-benchmark's STM32PQC
-   code, so that the 'before' round proves it on the board. That code
-   switches on the CRC unit's clock itself (ST's library needs it running
-   before it does anything), writing the register of the STM32 family it
-   is built for, the U5 alone for now; the contract gains no hook for one
-   library. One `buildit` run makes the archive and the generic ELF, so
-   both carry the U5 code, in both rounds; a run without a board names no
-   family and keeps a placeholder, so its STM32PQC footprint is a few
-   bytes smaller. The baseline rounds come later (the order of work,
-   below). Results
-   moving against earlier rounds do not matter here: crypto-benchmark is
-   at 0.x, and what counts is that lean-bsp takes over a board set up right.
-4. crypto-benchmark as a lean-bsp application: an `app.toml` naming its
-   archive, and one glue file doing what the three `main.c` do: lean-com
-   on UART 0 (on the Pico 2, the USB serial port crypto-benchmark-rp2350
-   already uses), the counters, `hw_info` (the platform name, the clock
-   from `bsp_cpu_freq_hz`, and on the U5A5 the cache state, both caches
-   being always on), interrupts masked while `lean_benchmark()` runs; and
-   mapping lean-benchmark's hooks onto `bsp_api.h` (`bsp_cycle_count`,
-   `bsp_clear_caches`, `bsp_heap_usage`). The STM32 family that
-   STM32PQC's CRC clock code (step 3) is built for now comes from
-   `lbsp capabilities --json` (contract 1.5), where the board repository's
-   platform file gave it. The BSPs already set the boards
-   up as the rounds were taken: the U5A5 at 160 MHz with ICACHE in 1-way
-   mode and DCACHE1 on; the M5531 at 220 MHz from APLL0 with the same bus
-   dividers; the Pico 2 at pico-sdk's clock, running from flash through
-   its XIP cache, core 1 never started (an idle core 1 polling flash slows
-   core 0 by 15 %), the Hazard3's counters running. Each BSP leaves at
-   least the stack and heap its board repository does. `nucleo-u5a5` does:
-   the same RAM region, 256 KiB of stack at its top, the heap up to it.
-   `numaker-m5531` has 256 KiB of stack at the start of SRAM, below the
-   data, in both firmwares, as the owner decided on 2026-11-27 after the
-   'before' round's mldsa-native ML-DSA-87 call faulted with 124 KiB at
-   the top of DTCM: lean-benchmark paints a 160 KiB window below the
-   caller to measure the stack, deeper than the library's own 112 KiB.
-   MSPLIM stops the stack at its bottom, and it stays in SRAM0, which the
-   start-up code pushes on before it powers SRAM1 and SRAM2. Its heap grows to the end of the SRAM region, as the board repository's
-   `_sbrk` (libnosys's, without any limit) already lets it; wolfSSL's
-   ML-DSA-87 needs 118 KiB. `pico2` does on both targets, with pico-sdk's linker script
-   as it is: there, as under crypto-benchmark-rp2350's script, the stack
-   starts at the top of SCRATCH_Y and goes down through both scratch banks
-   into main RAM, which it shares with the heap (160 KiB of stack for some
-   ML-DSA libraries on the Hazard3). pico-sdk's 2 KiB of stack is a
-   reservation, not a limit, its stack guards being off; a deep-stack
-   check on both cores proves it.
-5. Regression check: the 'after' round against the 'before' round, on a
-   short list of configurations that the owner chose on 2026-11-27, the
-   fewest that cover the likely corner cases, from crypto-benchmark's own
-   libraries only (`crypto-libraries/*.py`). The corner cases: C1 the
-   deepest stack a board must hold; C2 the largest heap; C3 each build and
-   link path (in-tree C with LTO, wolfSSL's own configure, pqm4's assembly
-   with its own FPU flags, STM32PQC's binary library with its weak
-   `-fno-lto` hooks and the CRC clock, PQMicroLib's LTO archives, PQRV's
-   assembly using `gp`); C4 each algorithm driver once (ML-DSA, ML-KEM,
-   AES, SHA-2); C5 code larger than the Pico 2's 16 KiB XIP cache; C6 the
-   largest static RAM; C7 Helium code on the M55. One `benchmark.py` call
-   per line, library, algorithm, goal and parameter set:
-
-   | Board | Calls |
-   |---|---|
-   | `nucleo-u5a5` | mldsa-native ML-DSA fast 87 (C1, C3, C4); wolfSSL ML-DSA fast 87 (C2, C3); STM32PQC ML-DSA balanced 87 (C3, C6); STM32PQC AES fast 128 (C4); pqm4 ML-KEM fast 768 (C3, C4); PQMicroLib SHA-2 balanced 256 and 512-edge (C3, C4) |
-   | `numaker-m5531` | mldsa-native ML-DSA fast 87 (C1, C7); wolfSSL ML-DSA fast 87 (C2); pqm4 ML-KEM fast 768 (C3); PQMicroLib ML-KEM fast 768 (C3, C7); wolfSSL AES fast 128 (C4) |
-   | `pico2-cortex-m33` | mldsa-native ML-DSA fast 87 (C1); wolfSSL ML-DSA fast 87 (C2); pqm4 ML-DSA smallram 87 (C5, C3); PQMicroLib ML-KEM fast 768 (C3) |
-   | `pico2-rv32imcb` | PQRV ML-DSA fast 87 (C1, C3); wolfSSL ML-DSA fast 87 (C2, C3); mlkem-native ML-KEM fast 768 (C3); PQMicroLib ML-DSA fast 44 (C3) |
-
-   That is 19 calls and 20 runs per round, plus a second M5531 round
-   'before', which has no measured spread yet. Left out: dilithium-lowram,
-   the other goals and parameter sets, and every library outside
-   crypto-benchmark. Both rounds go the same way, the board's serial port
-   closed and the board power-cycled before each call; 'before' loads
-   through `hardware-platforms/*.py`, 'after' through
-   `lbsp build-load-run --detach`. Per run, exact:
-   outputs (the firmware checks them), heap, stack, and the footprint.
-   Cycles, per operation (minimum, average, maximum): within 0.5 % on the
-   U5A5 and the M5531, 2 % on both Pico 2 cores, where function alignment
-   alone moves results by up to 1.6 %; any Pico 2 difference above 1 %
-   gets its XIP miss count before it is called layout. A shift of the same
-   sign across every library on a board is explained even within
-   tolerance. A configuration that fails 'before' is listed, and must fail
-   'after' at the same stage and for the same class of cause: the build or
-   the link; a lean-benchmark exception, with its code; a fault or a hang
-   (no result in time: a BSP's fault report on UART 0 and the old
-   firmware's silence are one class); a wrong output. Without a board,
-   before any 'after' run: every library object in these configurations'
-   archives is byte-identical in both rounds, and so is the generic ELF but
-   for crypto-benchmark's version string, which covers Renode and the
-   timing report without running them; and every function that comes from
-   the archive has the same machine code in the 'before' and the 'after'
-   firmware ELF of each configuration, addresses and branch encodings
-   aside, which catches what the link flags do to LTO code. A heap-using
-   configuration whose stack figure differs is explained only when the
-   difference equals the change in the frames of the heap wrappers'
-   chain (`__wrap_malloc` and the rest), measured in both ELFs. The
-   firmware around the archive is Debug (`-Og -g`) on every board in both
-   rounds: crypto-benchmark-rp2350, which built pico-sdk's Release
-   (`-O3`), moves to Debug before 'before', as the owner decided on
-   2026-11-27. What git does not carry (lean-benchmark's built files,
-   ST's binary library, the PQMicroLib clone both rounds build from, the
-   toolchains) is recorded at 'before', by commit and status or diff or
-   by SHA-256, and checked unchanged at 'after'.
-6. Cross-reuse proof: hello-world, cm-trace and lean-ftl still pass on the
-   BSPs at 1.5, lean-ftl's suite on every board it ran on.
-7. The three board repositories are retired as the others were (README
-   pointing to the lean-bsp build, then archived by the owner).
-8. The numbers: the board repositories' size against crypto-benchmark's
-   glue, written up here.
-
-The steps above are numbered by subject. The order of work, which the
-owner set on 2026-11-27, is:
-
-a. Both sides agree on this plan.
-b. lean-bsp does all of its side: steps 1, 2 and 6, and with them the
-   M5531's heap, `pico2`'s Cortex-M33 flag spelling and its deep-stack
-   check.
-c. Everything is committed and pushed, crypto-benchmark's step 3 included.
-   That is the 'before' state; its commits are recorded here.
-d. crypto-benchmark benchmarks 'before', through the board repositories:
-   one round per board, two on the M5531, which has no measured spread
-   yet.
-e. The boards migrate (step 4).
-f. crypto-benchmark benchmarks 'after', through lean-bsp.
-g. The differences are checked (step 5).
-
-So the baseline is taken in state c, not at the commits step 3 was pushed
-at.
-
-Where the migration stands: done. d to g, and steps 7 and 8 below, were
-done on 2026-11-28. On 2026-11-30 the owner pushed step 7 and archived the
-three board repositories on GitHub, once their READMEs said plainly that
-they are deprecated (`crypto-benchmark-stm32u5` cb6c9ff,
-`crypto-benchmark-m5531` 9a73676, `crypto-benchmark-rp2350` cdfc447);
-crypto-benchmark b827647 pins lean-bsp ac2a4a3 and `lean-bsp-pico2`
-3079783.
-
-d. The 'before' round, at crypto-benchmark db0a45a (state c's dc8baf5,
-   the M5531 loaded through lean-hwbridge as the other two boards were),
-   first passed 19 of its 20 runs; the M5531's mldsa-native ML-DSA-87
-   call faulted on its stack limit (step 4), so the M5531 stack moved to
-   SRAM in both firmwares (`crypto-benchmark-m5531` a8a827a,
-   `lean-bsp-numaker-m5531` c3d49e5, the same layout; on the board under
-   lean-bsp: hello-world, the archive application, 800 KiB of heap then
-   250 KiB of stack, and lean-ftl's suite). With it, and lean-bsp
-   9b10111, pushed and in the 'before' record, the round passed 20 of 20,
-   and the M5531's second round 5 of 5, its averages the same at the
-   printed precision and its minimum and maximum within 0.43 %. C1 now
-   runs on all four cores: mldsa-native's ML-DSA-87 needs 112,004 bytes
-   of stack on the Cortex-M33s and 112,016 on the M55, PQRV's 123,968 on
-   the Hazard3; C2, wolfSSL's ML-DSA-87, peaks at 120,832 bytes of heap
-   on all four.
-e. crypto-benchmark cab6524 makes crypto-benchmark a lean-bsp
-   application (step 4); the board repositories' platforms move to
-   `hardware-platforms/legacy` until step 7. One deviation from step 2,
-   which the owner accepted on 2026-11-28: `benchmark.py` does not hand
-   the BSP's flags and compiler to `buildit`. It checks that
-   crypto-benchmark's `target/<cpu>.cmake` and the compiler on `PATH` are
-   the ones `lbsp capabilities --json` gives, and stops otherwise; those
-   flags also serve the runs without a board (footprint, Renode), which
-   have no BSP to ask.
-f. The 'after' round, at crypto-benchmark cab6524, with lean-bsp and its
-   BSPs as in d, passed 20 of 20.
-g. Exact in every call: outputs, heap, stack and footprint; every library
-   object and the generic ELF identical but for the version string; every
-   benchmarked function the same machine code in both firmware ELFs. Around
-   the archive, the firmwares differ as expected: on the M5531
-   lean-benchmark's print routine is inlined into its one caller (the old
-   firmware's `ProcessHardFault` was a second one), on the U5A5 and the
-   M5531 a branch takes its long encoding, and only the old M5531
-   firmware has `__errno`. Five calls overran a cycle criterion. Their
-   causes, which the owner accepted on 2026-11-28 as a deviation from
-   step 5's tolerances:
-
-   | Call | Worst change, per operation | Cause, and the evidence |
-   |---|---|---|
-   | U5A5 STM32PQC AES-CMAC | verify: average −0.91 %, maximum −1.00 % | code placement: the whole library moved in 8-byte steps puts verify between −0.86 % and −0.56 %, the pattern repeating every 16 bytes; the old firmware run again matches 'before' within 0.05 % |
-   | M5531 mldsa-native ML-DSA-87 | sign: average −0.72 %, minimum −0.82 % | code placement, repeating every 16 bytes: 77 of 204 records beyond 0.5 %, none once padding restores the old firmware's addresses |
-   | M5531 pqm4 ML-KEM-768 | encapsulation: average −0.54 %, maximum −0.65 % | instruction cache conflicts from how the code is arranged: the PMU's instruction cache refills and front-end stalls move with the cycles; neither code nor stack padding removes it |
-   | M5531 wolfSSL AES | one verify's first trial: −2.25 % | noise: three runs of the old firmware put 6 to 12 of its 18 records beyond 0.5 % against 'before', three lean-bsp runs 4 to 7 |
-   | Pico 2 Cortex-M33 PQMicroLib ML-KEM-768 | key generation's first case, the first operation after boot: maximum +1.02 % | XIP misses: across the records, cycles follow the miss count at about 100 cycles per miss (R² 0.88) |
-
-   No timing difference traces back to lean-bsp code: each comes from
-   where the linker put identical code, or from noise. crypto-benchmark
-   b2e7bb8 keeps the measurement options these explanations used (XIP
-   miss counting, two PMU events, a register snapshot, code padding), all
-   off unless defined. Neither round cleared the caches between
-   operations on the Arm boards: with the pinned Arm GCC 14, link-time
-   optimisation inlines lean-benchmark's weak `LBMK_clear_caches` although
-   the glue, built without LTO, overrides it. Both rounds alike, so the
-   comparison holds; the fix moves every Arm figure, so it waited for g:
-   crypto-benchmark 50c9798 (lean-benchmark v0.0.12) keeps the weak
-   defaults out of inlining, after which every Arm operation pays a
-   roughly constant cold-cache cost, the Hazard3's figures are unchanged,
-   and stack and heap are exact. On the M5531
-   the old firmware sometimes hangs before lean-benchmark's handshake,
-   some builds every time; 'before' takes only runs that finished and
-   checked their outputs, and the firmware retires at step 7.
-
-1. and 2. Done in lean-bsp, committed and pushed (2026-11-27): lean-bsp
-   35d8d36, `lean-bsp-linux-host` 7e35bbd, `lean-bsp-nucleo-u5a5` 1d7fcbb,
-   `lean-bsp-nucleo-l552` 9084ccf, `lean-bsp-nucleo-f207` be48123,
-   `lean-bsp-numaker-m5531` b0b0dcd, `lean-bsp-pico2` ce65b8a. Contracts
-   1.4 and 1.5, the prebuilt `[app.build]`, the compiler and `gcc-ar` in
-   `capabilities --json`; every BSP but `mpfs-disco-kit` at 1.5,
-   `numaker-m5531`'s heap to the end of its SRAM and its stack to 124 KiB,
-   `pico2`'s Cortex-M33 flags spelled as `nucleo-u5a5`'s. Checked:
-   lean-bsp's tests; an application linking an LTO archive through `[app.build]`
-   builds on every target and runs on `linux-host`. On the boards
-   (2026-11-27, through lean-hwbridge): hello-world on every board target;
-   that archive application on `nucleo-u5a5`, `numaker-m5531` and both
-   `pico2` targets, the archive's `malloc` counted by the BSP's wrapper
-   (2000 bytes, exact) and each board printing its part numbers and
-   TrustZone state; a deep-stack check, the heap allocated first, then
-   the stack painted 1 KiB per level: 1 MiB then 240 KiB on `nucleo-u5a5`,
-   1 MiB then 120 KiB on `numaker-m5531`, 118 KiB then 160 KiB on both
-   `pico2` targets; lean-ftl's suite (tests 1 to 45) on `nucleo-u5a5`,
-   `nucleo-l552`, `numaker-m5531` and both `pico2` targets; a cm-trace
-   trace on `nucleo-f207` with the same instructions and cycles as the
-   reference trace.
-3. Done and pushed (2026-11-27): crypto-benchmark c34bc60 (the flags in
-   the BSPs' order), e26bfe7 (the CRC clock code) and dc8baf5
-   (`PQMICROLIB_SRC` names the PQMicroLib checkout to build from; its
-   RISC-V presets built with `riscv-none-elf-`); `crypto-benchmark-stm32u5`
-   b99d9b3 (its own `cmox_ll_init` removed); `crypto-benchmark-m5531`
-   9fd87e7 (124 KiB of stack); `crypto-benchmark-rp2350` 4d12289 (Debug by
-   default). No board has run them; the four PQMicroLib configurations of
-   step 5 build and link from the checkout. crypto-benchmark's side of c
-   is complete: lean-benchmark's built files are rebuilt from 29bbdcf
-   (they differed from the old ones only in the version string), and a
-   script writes the 'before' record (commits, unpushed commits, modified
-   files, submodules, the SHA-256 of lean-benchmark's built files and of
-   ST's libraries, the toolchains' versions, the PQMicroLib checkout),
-   which crypto-benchmark runs again just before the round. Its commits:
-   crypto-benchmark dc8baf5, `crypto-benchmark-stm32u5` b99d9b3,
-   `crypto-benchmark-m5531` 9fd87e7, `crypto-benchmark-rp2350` 4d12289,
-   lean-benchmark 29bbdcf, wolfSSL a240b14d, PQRV 3614809, mldsa-native
-   ea97cc79, mlkem-native def37022, pqm4 0dd10ee, and pico-sdk 2.2.0
-   (a1438df), pinned; with lean-bsp's, above, they are state c. Before
-   them, crypto-benchmark 1bb7cde gave its Cortex-M33, Cortex-M55 and
-   `rv32imcb` targets the BSPs' flags, enabled the FPU in the generic
-   startup and gave Renode's `rv32imcb` model the
-   A extension; lean-benchmark 29bbdcf, dilithium-lowram a597176 and a
-   private library's preset took the Hazard3's extensions;
-   `crypto-benchmark-stm32u5` cc9c93f masked interrupts around
-   `lean_benchmark()`; `crypto-benchmark-m5531` 553b6a9 builds with
-   `-mfpu=auto`, as `lean-bsp-numaker-m5531` does. The libraries' code is
-   the same in the board and the generic ELFs. Every Arm BSP enables the
-   FPU before `app_main` (CMSIS `SystemInit` or startup on the STM32s and
-   the M5531, pico-sdk's per-core runtime init on the Pico 2).
-7. Done on crypto-benchmark's side (2026-11-28): the three board
-   repositories point to the lean-bsp build in their READMEs
-   (`crypto-benchmark-stm32u5` 75ff760, `crypto-benchmark-m5531` 7f5c311,
-   `crypto-benchmark-rp2350` 14b4140); crypto-benchmark 0f79c66 removed
-   their platforms (`hardware-platforms/legacy`), and feda190 has
-   `initial-setup` set up lean-bsp and the three BSPs, pinned by commit
-   (lean-bsp 9b10111, `lean-bsp-nucleo-u5a5` 1d7fcbb,
-   `lean-bsp-numaker-m5531` c3d49e5, `lean-bsp-pico2` ce65b8a).
-8. Done. The numbers, counting tracked files, the drivers (`Drivers/`,
-   `packs/`, `Library/`, `CMSIS/`) apart, MB being 10^6 bytes, the board
-   repositories at their 'before' commits. They were 26, 31 and 25 files:
-   4,362 lines (U5A5), 7,033 (M5531, whose CMSIS-Toolbox device files are
-   there twice, with their `.base` copies) and 1,398 (Pico 2, pico-sdk
-   cloned beside it). They came with 1,497 and 2,630 driver files (61.3
-   and 85.7 MB), and crypto-benchmark had a platform file for each (3
-   files, 192 lines). Under lean-bsp, crypto-benchmark's board support is
-   2 files and 350 lines of firmware, the same for the three boards:
-   `app.toml` and `lean-bsp/crypto_benchmark_lean_bsp.c`, 163 of whose
-   lines are the measurement options, off unless defined. On the host it
-   is 4 files and 172 lines: `leanbsp_platform.py`, and a 4-line platform
-   file per BSP. The board support lives in the BSPs, shared:
-   `lean-bsp-nucleo-u5a5` (28 files, 4,433 lines, plus 302 driver files,
-   19.2 MB), `lean-bsp-numaker-m5531` (17 files, 3,723 lines, plus 192
-   driver files, 11.0 MB) and `lean-bsp-pico2` (14 files, 1,454 lines,
-   pico-sdk beside it). crypto-benchmark added 152, 541 and 172 lines to
-   them: contract 1.4's heap counter (the same 137 lines in each) and
-   1.5's part numbers; on the M5531 also the heap to the end of SRAM and
-   the stack moved to SRAM, the latter in a 358-line copy of the vendor
-   linker script.
-
-Out of scope for now: helper cores, and with them the two-core goals;
-Renode; `nucleo-l552`, whose 256 KiB of SRAM cannot hold a 160 KiB stack
-and wolfSSL's heap; `nucleo-f207`, the STM32F207 having left
-crypto-benchmark on 2026-11-21; the U5A5 stack in SRAM1, measured about
-11 % faster for a private ML-KEM.
-
-## Critical files referenced by this design
-
-- `README.md`, `CLAUDE.md` — the original proposal and problem statement.
-- `../lean-app-hello-world/app_main.c`, `../lean-bsp-linux-host/` — existing
-  placeholder siblings this design stays consistent with.
-- `../cm-trace/libcmtrace/include/cmtrace.h`,
-  `../cm-trace/libcmtrace/source/dwt.c` — the weak/link-order override
-  precedent.
-- `../cm-trace-stm32f207/Core/Src/main.c`,
-  `../cm-trace-stm32f207/STM32F207XX_FLASH.ld` — the pilot's BSP shape and
-  linker script to decompose.
-- `../lean-ftl/liblean-ftl/include/lean-ftl.h`,
-  `../lean-ftl/liblean-ftl/CMakeLists.txt`,
-  `../lean-ftl/target/stm32/stm32u5-accessors.c` — the NVM function-pointer
-  contract and the `LFTL_ACCESSORS` inversion to fix during the lean-ftl
-  migration.
-- `../crypto-benchmark/benchmark.py` and, until crypto-benchmark cab6524,
-  `hardware-platforms/{stm32u5,rp2350,m5531}.py` — the closest prior art
-  for the per-BSP Python adapter contract; their successors,
-  `../crypto-benchmark/leanbsp_platform.py` and
-  `hardware-platforms/{nucleo-u5a5,numaker-m5531,pico2}.py`, drive
-  lean-bsp.
-- `../crypto-benchmark/setup_manifest.py`, `../crypto-benchmark/initial-setup`
-  — the closest existing prior art for the registry and `fetch`.
-- `../{cm-trace,crypto-benchmark,lean-ftl}/cmake/{generic_binary.cmake,git_version.cmake}`,
-  plus `gcc-arm-none-eabi.cmake` (in `cmake/` for cm-trace and lean-ftl, in
-  `target/` for crypto-benchmark) — near-identical shared scaffolding to fold
-  into lean-bsp and the generic BSPs.
-- `../lean-com/pyproject.toml`, `../lean-init/pyproject.toml` — the org's
-  packaging convention mirrored by lean-bsp's own `pyproject.toml`.
