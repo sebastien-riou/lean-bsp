@@ -957,12 +957,15 @@ Steps:
    each JSON target); tests. The other BSPs stay at 1.5 until they need
    more.
 2. `lean-bsp-pico2` at 1.6, both targets. Core 1 stays in the boot ROM's
-   wait, asleep, until the first start, which launches it through the
-   ROM's FIFO protocol into the BSP's entry; after each return it parks in
-   a BSP loop in RAM, asleep in WFE, until the SIO FIFO brings the next
-   start. `linker/default.ld` keeps including pico-sdk's
-   `memmap_default.ld`, so code an application puts in `.time_critical.*`
-   runs from RAM on either core. A helper-check application:
+   wait, asleep, until the first start. Each start resets it into that
+   wait and launches it on the application's stack through the ROM's FIFO
+   protocol (pico-sdk's `multicore_reset_core1` and
+   `multicore_launch_core1_with_stack`); after each return it parks in a
+   BSP loop in RAM, asleep in WFE. A fault on core 1 rings an SIO doorbell
+   to core 0, routed to its NMI on the Cortex-M33. `linker/default.ld`
+   keeps including pico-sdk's `memmap_default.ld`, so code an application
+   puts in `.time_critical.*` runs from RAM on either core. A helper-check
+   application:
    - a counter both cores increment atomically, and a ping-pong through
      shared RAM, both ways woken by SEV, with objects in the caller's
      stack frames;
@@ -981,6 +984,26 @@ Steps:
    Checked on the board for both targets, interrupts on and masked on the
    application core. crypto-benchmark's session then runs a one-core
    benchmark before and after the BSP's move to 1.6.
+
+   Done on the board (2026-11-29), both targets: every check passes, with
+   interrupts on and masked. A ping-pong round takes 25 cycles on the
+   Cortex-M33 and 32 on the Hazard3; pico-sdk's set-up and the BSP's
+   entry use 48 and 68 bytes of the helper's stack. A helper's fault is
+   reported by core 0 as `APP_FAULT_HELPER` with the faulting instruction,
+   on the Cortex-M33 through the NMI while core 0 spins with interrupts
+   masked and calls nothing; a stack overflow there is reported with `pc`
+   0. The parked helper costs nothing: code in flash and code in RAM on
+   SRAM data take exactly as many cycles as on the 1.5 BSP, before the
+   first start and after a return (45,113 on the Cortex-M33; 53,302 and
+   49,203 on the Hazard3), and code in flash on flash data stays
+   within its run-to-run spread of 0.3 %. The controls show the
+   measurement sees interference: a helper spinning in flash makes code in
+   flash 6.8 % slower on the Cortex-M33 and 7.7 % on the Hazard3, one
+   spinning in RAM makes code in RAM 4.5 % and 3.1 % slower, and one asleep
+   in WFE costs nothing. The one-core benchmark by crypto-benchmark's
+   session is still to come. One lesson for tests: with interrupts masked
+   the Pico 2 serves USB only while it prints, so a firmware that masks at
+   once may miss the reset lean-bsp's `run` sends just after a flash.
 3. crypto-benchmark's side, by its session: core sets from
    `capabilities --json`, the glue's `app_helper_main` handing over to the
    library, and the helper's stack in the footprint.
