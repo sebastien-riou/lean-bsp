@@ -425,13 +425,16 @@ false` everywhere):
 | `nucleo-l552` | STM32L552ZET6Q; STM32, STM32L5, STM32L552 | none | off, likewise | nothing |
 | `nucleo-f207` | STM32F207ZGT6; STM32, STM32F2, STM32F207 | none | (a Cortex-M3) | nothing |
 | `numaker-m5531` | M5531H2LJAE; NuMicro, M5531 | none | secure: the image runs from the secure aliases of flash and DTCM | nothing |
-| `pico2` | RP2350A; RP2350 | flash: Winbond W25Q32RV | secure on the Cortex-M33 (pico-sdk's `rp2350-arm-s`) | the full ordering codes: RP2350A is the package variant, W25Q32RV the flash's name in the board documentation |
-| `mpfs-disco-kit` | MPFS095T; PolarFire SoC | none: the HAL trains the DDR, which holds nothing of the application's | (RISC-V) | the full ordering code: MPFS095T is the device as Microchip's MSS configuration of the kit names it (package FCSG325, speed grade -1), without the temperature grade |
+| `pico2` | RP2350A; RP2350 | flash: Winbond W25Q32RV | secure on the Cortex-M33 (pico-sdk's `rp2350-arm-s`) | nothing: both as Raspberry Pi's Pico 2 datasheet names them. The RP2350's marking adds the package revision and the die stepping, which vary between boards: the bench board's reads RP2350A0A2 (`SYSINFO.PACKAGE_SEL` 1, QFN-60; `CHIP_ID.REVISION` 2, stepping A2), its flash JEDEC ID `EF 40 16` (Winbond, 32 Mbit) |
+| `mpfs-disco-kit` | MPFS095T-1FCSG325E; PolarFire SoC, MPFS095T | none: the HAL trains the DDR, which holds nothing of the application's | (RISC-V) | why the bench kit's Microchip-signed device certificate names MPFS095TS, the device with the User Cryptoprocessor enabled, where the kit's user guide names MPFS095T |
 | `linux-host` | none (a native process) | none | | |
 
 The STM32 ordering codes come from the boards' STM32CubeMX projects
-(`Mcu.CPN`), the M5531's from its device pack, the PolarFire's from
-Microchip's MSS configuration of the kit (the BSP's `board/`).
+(`Mcu.CPN`), the M5531's from its device pack, the Pico 2's and the
+PolarFire's from the boards' documentation (Raspberry Pi's Pico 2
+datasheet, Microchip's kit user guide). A code there stands for every
+board of that kind, so it leaves out what varies from one board to the
+next, such as the RP2350's die stepping.
 
 ### Helper cores (1.6)
 
