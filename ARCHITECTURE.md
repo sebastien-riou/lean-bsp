@@ -424,6 +424,7 @@ false` everywhere):
 | `nucleo-u5a5` | STM32U5A5ZJT6Q; STM32, STM32U5, STM32U5A5 | none | off: the image runs from the flash's non-secure alias, which a secure image could not execute from | nothing |
 | `nucleo-l552` | STM32L552ZET6Q; STM32, STM32L5, STM32L552 | none | off, likewise | nothing |
 | `nucleo-f207` | STM32F207ZGT6; STM32, STM32F2, STM32F207 | none | (a Cortex-M3) | nothing |
+| `nucleo-l011` | STM32L011K4T6; STM32, STM32L0, STM32L011 | none | (a Cortex-M0+) | nothing |
 | `numaker-m5531` | M5531H2LJAE; NuMicro, M5531 | none | secure: the image runs from the secure aliases of flash and DTCM | nothing |
 | `pico2` | RP2350A; RP2350 | flash: Winbond W25Q32RV | secure on the Cortex-M33 (pico-sdk's `rp2350-arm-s`) | nothing: both as Raspberry Pi's Pico 2 datasheet names them. The RP2350's marking adds the package revision and the die stepping, which vary between boards: the bench board's reads RP2350A0A2 (`SYSINFO.PACKAGE_SEL` 1, QFN-60; `CHIP_ID.REVISION` 2, stepping A2), its flash JEDEC ID `EF 40 16` (Winbond, 32 Mbit) |
 | `mpfs-disco-kit` | MPFS095T-1FCSG325E; PolarFire SoC, MPFS095T | none: the HAL trains the DDR, which holds nothing of the application's | (RISC-V) | why the bench kit's Microchip-signed device certificate names MPFS095TS, the device with the User Cryptoprocessor enabled, where the kit's user guide names MPFS095T |
@@ -495,7 +496,7 @@ BSP's, or would link wrong. An application that gives any declares
 contract 1.7 or later: no older BSP, which would compile without them,
 then serves it, and no older lean-bsp, which would ignore them, builds it.
 `[app.sources]` refuses keys it does not know, so a misspelt `cflags` is
-an error, not a build without them. Every BSP implements 1.7.
+an error, not a build without them. Every BSP implements 1.7 or later.
 
 ### 64-bit cycle count (1.8)
 
@@ -523,9 +524,10 @@ and times at 64 bits only where it can. Elsewhere a span stays the
 harts read in one instruction. The Cortex-M BSPs count with the DWT's
 32-bit `CYCCNT` and do not offer it. The Pico 2's Hazard3 cores could,
 from `mcycle` and `mcycleh` (high, low, then high again), but nothing
-needs it there yet. Only `mpfs-disco-kit` is at 1.8: the other BSPs have
-nothing to add, and they serve every application written for 1.7 or
-earlier. [`checks/cycle64-check`](checks/cycle64-check/README.md) checks
+needs it there yet. `mpfs-disco-kit` moved to 1.8 for it, and
+`nucleo-l011`, a Cortex-M0+ without it, started at 1.8. The other BSPs
+have nothing to add and stay at 1.7: they serve every application written
+for 1.7 or earlier. [`checks/cycle64-check`](checks/cycle64-check/README.md) checks
 the primitive on a board.
 
 ### The glue sequence

@@ -15,6 +15,12 @@ description = "ST NUCLEO-F207ZG board"
 tags = ["arm", "cortex-m3", "stm32f2", "stm32f207"]
 
 [[bsp]]
+name = "nucleo-l011"
+git = "https://github.com/sebastien-riou/lean-bsp-nucleo-l011.git"
+description = "ST NUCLEO-L011K4 board"
+tags = ["arm", "cortex-m0plus", "stm32l0", "stm32l011"]
+
+[[bsp]]
 name = "nucleo-l552"
 git = "https://github.com/sebastien-riou/lean-bsp-nucleo-l552.git"
 description = "ST NUCLEO-L552ZE-Q board"

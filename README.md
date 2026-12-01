@@ -4,7 +4,7 @@ Framework to leverage generic BSPs in any project.
 
 | | |
 |---|---|
-| BSPs | [linux-host](https://github.com/sebastien-riou/lean-bsp-linux-host), [nucleo-f207](https://github.com/sebastien-riou/lean-bsp-nucleo-f207), [nucleo-l552](https://github.com/sebastien-riou/lean-bsp-nucleo-l552), [nucleo-u5a5](https://github.com/sebastien-riou/lean-bsp-nucleo-u5a5), [numaker-m5531](https://github.com/sebastien-riou/lean-bsp-numaker-m5531), [pico2](https://github.com/sebastien-riou/lean-bsp-pico2), [mpfs-disco-kit](https://github.com/sebastien-riou/lean-bsp-mpfs-disco-kit) |
+| BSPs | [linux-host](https://github.com/sebastien-riou/lean-bsp-linux-host), [nucleo-f207](https://github.com/sebastien-riou/lean-bsp-nucleo-f207), [nucleo-l011](https://github.com/sebastien-riou/lean-bsp-nucleo-l011), [nucleo-l552](https://github.com/sebastien-riou/lean-bsp-nucleo-l552), [nucleo-u5a5](https://github.com/sebastien-riou/lean-bsp-nucleo-u5a5), [numaker-m5531](https://github.com/sebastien-riou/lean-bsp-numaker-m5531), [pico2](https://github.com/sebastien-riou/lean-bsp-pico2), [mpfs-disco-kit](https://github.com/sebastien-riou/lean-bsp-mpfs-disco-kit) |
 | Applications | [hello-world](https://github.com/sebastien-riou/lean-app-hello-world), [cm-trace](https://github.com/sebastien-riou/cm-trace), [lean-ftl](https://github.com/sebastien-riou/lean-ftl), [crypto-benchmark](https://github.com/sebastien-riou/crypto-benchmark) |
 
 ## Concept
@@ -86,6 +86,7 @@ They are cloned at the same level as this one.
 - [`lean-bsp-linux-host`](https://github.com/sebastien-riou/lean-bsp-linux-host): the linux-host BSP
 - [`lean-app-hello-world`](https://github.com/sebastien-riou/lean-app-hello-world): minimal example of a cross platform project using this framework, and the report every new BSP is checked with
 - Board BSPs: [`lean-bsp-nucleo-f207`](https://github.com/sebastien-riou/lean-bsp-nucleo-f207),
+  [`lean-bsp-nucleo-l011`](https://github.com/sebastien-riou/lean-bsp-nucleo-l011),
   [`lean-bsp-nucleo-l552`](https://github.com/sebastien-riou/lean-bsp-nucleo-l552),
   [`lean-bsp-nucleo-u5a5`](https://github.com/sebastien-riou/lean-bsp-nucleo-u5a5),
   [`lean-bsp-numaker-m5531`](https://github.com/sebastien-riou/lean-bsp-numaker-m5531),
