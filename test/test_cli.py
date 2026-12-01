@@ -326,6 +326,30 @@ def test_an_application_s_compiler_flags_reach_the_build(workspace, capfd):
     assert app_json['cflags'] == ['-O2', '-flto']
 
 
+def make_bsp_1_8_with_a_cycle_count64(workspace):
+    from leanbsp.compat import contract_file
+    make_bsp_1_5(workspace)
+    bsp_toml = workspace.bsp / 'bsp.toml'
+    text = bsp_toml.read_text().replace('lean_bsp_contract_version = "1.5"', 'lean_bsp_contract_version = "1.8"')
+    text = text.replace('cpu_cycle_counter = true', 'cpu_cycle_counter = true\ncpu_cycle_counter64 = true')
+    bsp_toml.write_text(text)
+    (workspace.bsp / 'include' / 'bsp_api.h').write_bytes(contract_file('1.8', 'bsp_api.h'))
+    (workspace.bsp / 'src' / 'bsp_heap.c').write_bytes(contract_file('1.8', 'bsp_heap.c'))
+
+
+def test_the_64_bit_cycle_count_reaches_the_build(workspace, capfd):
+    toml = workspace.app / 'app.toml'
+    toml.write_text(toml.read_text().replace('uart = true', 'uart = true\ncpu_cycle_counter64 = true'))
+    assert main(['check']) == EXIT_ERROR
+    assert 'lacks primitive(s) required by demo: cpu_cycle_counter64' in capfd.readouterr().out
+    make_bsp_1_8_with_a_cycle_count64(workspace)
+    assert main(['capabilities', '--json']) == 0
+    assert json.loads(capfd.readouterr().out)['targets'][0]['primitives']['cpu_cycle_counter64'] is True
+    assert main(['build']) == 0
+    app_json = json.loads((bdir_of(workspace) / '.lean-bsp' / 'app.json').read_text())
+    assert app_json['defines'].index('LEAN_BSP_CYCLE_COUNT64=1') < app_json['defines'].index('FROM_APP=1')
+
+
 def test_doctor(workspace, capfd):
     assert main(['doctor']) == 0
     assert 'fake: ok' in capfd.readouterr().out

@@ -76,7 +76,9 @@ project's; lean-ftl runs on its boards in place of its two old board repositorie
 prebuilt per-CPU archive through `[app.build]` on `nucleo-u5a5`, `numaker-m5531` and both `pico2` targets.
 Contract 1.6 adds helper cores, other cores of the application's CPU it can hand work to: `pico2` offers its
 second core on both targets, checked with [`checks/helper-check`](checks/helper-check/README.md), and
-crypto-benchmark runs its two-core sets on it. Not implemented yet: `[app.build]`'s command form and `lean-bsp registry add`.
+crypto-benchmark runs its two-core sets on it. Contract 1.8 adds a 64-bit cycle count, for calls longer than
+2^32 cycles: `mpfs-disco-kit` offers it on both targets, checked with
+[`checks/cycle64-check`](checks/cycle64-check/README.md). Not implemented yet: `[app.build]`'s command form and `lean-bsp registry add`.
 
 ## related repostories
 They are cloned at the same level as this one.

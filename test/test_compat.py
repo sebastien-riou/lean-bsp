@@ -12,7 +12,7 @@ from leanbsp.manifest import load_app, load_bsp
 
 
 def test_contracts_shipped():
-    assert {'1.0', '1.1', '1.2', '1.3', '1.4', '1.5', '1.6', '1.7'} <= set(supported_contracts())
+    assert {'1.0', '1.1', '1.2', '1.3', '1.4', '1.5', '1.6', '1.7', '1.8'} <= set(supported_contracts())
 
 
 def test_contract_1_1_adds_the_cycle_timer_to_1_0():
@@ -93,6 +93,20 @@ def test_contract_1_7_changes_no_code():
     assert "the application's own compiler flags (app.toml cflags)" in new
     assert contract_file('1.6', 'bsp_heap.c') == contract_file('1.7', 'bsp_heap.c')
     assert contract_serves('1.7', '1.6') and not contract_serves('1.6', '1.7')
+
+
+def test_contract_1_8_adds_the_64_bit_cycle_count_to_1_7():
+    old, new = canonical_header('1.7').decode(), canonical_header('1.8').decode()
+    assert '#define LEAN_BSP_CONTRACT_VERSION "1.8"' in new
+    old_code, new_code = _code(old), _code(new)
+    assert [line for line in old_code if line not in new_code] == []
+    assert [line for line in new_code if line not in old_code] == ['uint64_t  bsp_cycle_count64(void);']
+    for rule in ('cpu_cycle_counter64', 'LEAN_BSP_CYCLE_COUNT64', '(uint32_t)bsp_cycle_count64() and',
+                 'interrupts masked for any length of time', 'bsp_cycle_count64 where offered'):
+        assert rule in new and rule not in old
+    assert 'own compiler flags (app.toml cflags), after their own.' in new  # 1.7's note kept
+    assert contract_file('1.7', 'bsp_heap.c') == contract_file('1.8', 'bsp_heap.c')
+    assert contract_serves('1.8', '1.7') and not contract_serves('1.7', '1.8')
 
 
 def test_a_1_4_bsp_keeps_a_copy_of_the_heap_counter(workspace):

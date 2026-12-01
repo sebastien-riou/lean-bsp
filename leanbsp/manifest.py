@@ -13,6 +13,7 @@ PRIMITIVES = (
     'led',
     'button',
     'cpu_cycle_counter',
+    'cpu_cycle_counter64',
     'cpu_frequency',
     'cache_clear',
     'heap_usage',
@@ -209,6 +210,7 @@ def load_bsp(root: Path) -> Bsp:
         if flash and not nvm_regions and _contract_at_least(contract_version, 1, 2):
             raise LeanBspError(f'{path}: {where} offers {", ".join(flash)} but [[bsp.nvm_regions]] declares no region')
         helpers = _helpers(t, path, where, contract_version, {**defaults, **override}['helper_cores'])
+        _check_cycle_count64(path, where, contract_version, {**defaults, **override})
         targets.append(
             Target(
                 name=tname,
@@ -251,6 +253,18 @@ def _contract_at_least(version: str, major: int, minor: int) -> bool:
     except ValueError:
         return False
     return have >= (major, minor)
+
+
+def _check_cycle_count64(path: Path, where: str, contract_version: str, primitives: dict[str, bool]) -> None:
+    """The 64-bit cycle count (contract 1.8) is bsp_cycle_count's counter at full width."""
+    if not primitives['cpu_cycle_counter64']:
+        return
+    if not _contract_at_least(contract_version, 1, 8):
+        raise LeanBspError(f'{path}: {where}: the 64-bit cycle count needs contract 1.8 or later, '
+                           f'the BSP implements {contract_version}')
+    if not primitives['cpu_cycle_counter']:
+        raise LeanBspError(f'{path}: {where} offers cpu_cycle_counter64 but not cpu_cycle_counter, '
+                           'whose counter it extends')
 
 
 def _helpers(t: dict, path: Path, where: str, contract_version: str, offered: bool) -> int:
@@ -380,6 +394,11 @@ def _unique(names) -> list[str]:
 def helper_defines(target: Target) -> list[str]:
     """The target's helper cores, as a define for the application's compilation (contract 1.6)."""
     return [f'LEAN_BSP_HELPERS={target.helpers}'] if target.helpers else []
+
+
+def cycle_count64_defines(target: Target) -> list[str]:
+    """The target's 64-bit cycle count, as a define for the application's compilation (contract 1.8)."""
+    return ['LEAN_BSP_CYCLE_COUNT64=1'] if target.primitives['cpu_cycle_counter64'] else []
 
 
 def nvm_defines(bsp: Bsp) -> list[str]:

@@ -2,6 +2,7 @@ import pytest
 
 from leanbsp.errors import LeanBspError
 from leanbsp.manifest import (
+    cycle_count64_defines,
     helper_defines,
     load_app,
     load_bsp,
@@ -456,6 +457,54 @@ def test_helper_cores(tmp_path):
 ])
 def test_helper_cores_errors(tmp_path, change, message):
     (tmp_path / 'bsp.toml').write_text(BOARD_1_6.replace(*change))
+    with pytest.raises(LeanBspError, match=message):
+        load_bsp(tmp_path)
+
+
+BOARD_1_8 = """\
+[bsp]
+name = "kit"
+lean_bsp_contract_version = "1.8"
+entry_point = "bsp_cli.py"
+
+[bsp.primitives]
+cpu_cycle_counter = true
+cpu_cycle_counter64 = true
+
+[bsp.mcu]
+vendor = "Microchip"
+part = "MPFS095T"
+
+[[bsp.targets]]
+name = "wide"
+cpu = "rv64gc"
+toolchain = "riscv-none-elf"
+run_mode = "auto-after-load"
+
+[[bsp.targets]]
+name = "narrow"
+cpu = "rv64gc"
+toolchain = "riscv-none-elf"
+run_mode = "auto-after-load"
+[bsp.targets.primitives_override]
+cpu_cycle_counter64 = false
+"""
+
+
+def test_cycle_count64(tmp_path):
+    (tmp_path / 'bsp.toml').write_text(BOARD_1_8)
+    bsp = load_bsp(tmp_path)
+    wide, narrow = bsp.target('wide'), bsp.target('narrow')
+    assert wide.primitives['cpu_cycle_counter64'] and not narrow.primitives['cpu_cycle_counter64']
+    assert cycle_count64_defines(wide) == ['LEAN_BSP_CYCLE_COUNT64=1'] and cycle_count64_defines(narrow) == []
+
+
+@pytest.mark.parametrize('change, message', [
+    (('"1.8"', '"1.7"'), 'wide\\]: the 64-bit cycle count needs contract 1.8 or later, the BSP implements 1.7'),
+    (('cpu_cycle_counter = true\n', ''), 'wide\\] offers cpu_cycle_counter64 but not cpu_cycle_counter'),
+])
+def test_cycle_count64_errors(tmp_path, change, message):
+    (tmp_path / 'bsp.toml').write_text(BOARD_1_8.replace(*change))
     with pytest.raises(LeanBspError, match=message):
         load_bsp(tmp_path)
 

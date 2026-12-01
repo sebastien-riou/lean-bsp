@@ -309,7 +309,7 @@ publishes heap figures, replaced it with a count of the bytes requested
 A meaning changes in a minor version, as in 1.3, because nobody relied on
 the old one: hello-world, its only user, prints the figure. A 1.4 BSP gives
 an application written for an earlier version the new meaning. Every BSP
-is at 1.7, which includes 1.4.
+is at 1.7 or later, which includes 1.4.
 
 ### Part numbers (1.5)
 
@@ -493,6 +493,37 @@ contract 1.7 or later: no older BSP, which would compile without them,
 then serves it, and no older lean-bsp, which would ignore them, builds it.
 `[app.sources]` refuses keys it does not know, so a misspelt `cflags` is
 an error, not a build without them. Every BSP implements 1.7.
+
+### 64-bit cycle count (1.8)
+
+Contract 1.8 adds one optional primitive, `cpu_cycle_counter64`, for
+crypto-benchmark: on the PolarFire SoC's E51 its slowest calls last longer
+than 2^32 cycles, 7.2 s at 600 MHz.
+
+```c
+uint64_t  bsp_cycle_count64(void);
+```
+
+It reads the counter `bsp_cycle_count` reads, at its full width: the low
+32 bits are the same count, at the same rate, `bsp_cpu_freq_hz()`, so an
+application may mix the two. It does not wrap while the board runs, and it
+keeps counting with interrupts masked for any length of time. So no BSP
+may maintain it from an interrupt, its tick or a counter's overflow, since
+crypto-benchmark masks interrupts around the calls it times. lean-bsp
+passes `LEAN_BSP_CYCLE_COUNT64=1` to the application's compilation when
+the target offers it, so that one application compiles for every target
+and times at 64 bits only where it can. Elsewhere a span stays the
+`uint32_t` difference of two `bsp_cycle_count()` readings, right up to
+2^32 − 1 cycles. A target that offers it offers `cpu_cycle_counter` too.
+
+`mpfs-disco-kit` offers it on both targets: `mcycle`, which its 64-bit
+harts read in one instruction. The Cortex-M BSPs count with the DWT's
+32-bit `CYCCNT` and do not offer it. The Pico 2's Hazard3 cores could,
+from `mcycle` and `mcycleh` (high, low, then high again), but nothing
+needs it there yet. Only `mpfs-disco-kit` is at 1.8: the other BSPs have
+nothing to add, and they serve every application written for 1.7 or
+earlier. [`checks/cycle64-check`](checks/cycle64-check/README.md) checks
+the primitive on a board.
 
 ### The glue sequence
 
@@ -881,6 +912,7 @@ unsigned bsp_core_index(void);                         /* 0 on the application c
 The rules around it:
 
 - **What a helper may call:** `bsp_cycle_count` (its own core's counter),
+  `bsp_cycle_count64` where the target offers it (likewise, since 1.8),
   `bsp_cpu_freq_hz` (its own clock) and `bsp_core_index`, besides the
   application's own code and data. Everything else is the application
   core's: UART 0, LEDs, buttons, delays, reset, caches, the heap count, the
@@ -1301,6 +1333,7 @@ uart = true
 led = false
 button = false
 cpu_cycle_counter = true
+cpu_cycle_counter64 = false          # contract 1.8: bsp_cycle_count64, the same counter at 64 bits (§1)
 cpu_frequency = true
 cache_clear = false
 heap_usage = true
@@ -1721,7 +1754,7 @@ lean-bsp/
       cmake_generic.py      # later phase: the legacy repos' shared CMake scaffold
     data/
       registry.toml         # built-in known-BSP list
-      contract/<version>/bsp_api.h  # canonical header, one directory per contract version (1.0 to 1.7)
+      contract/<version>/bsp_api.h  # canonical header, one directory per contract version (1.0 to 1.8)
   checks/                   # board checks, applications a BSP runs on its board (not in the package)
     helper-check/           # helper cores (contract 1.6): build-lib, then lbsp build-load-run
   test/

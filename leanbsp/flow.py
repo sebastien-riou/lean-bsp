@@ -11,6 +11,7 @@ from leanbsp.manifest import (
     App,
     Bsp,
     Target,
+    cycle_count64_defines,
     helper_defines,
     load_app,
     load_bsp,
@@ -126,7 +127,8 @@ def build(ctx: Context, cli_defines: list[str]) -> dict:
         raise LeanBspError(f'{app.name} names its own archive for {ctx.target.cpu}, {lib}, which does not exist: '
                            'build it first ([app.build] in app.toml)')
     # what the BSP says of the board first
-    board = [*part_defines(ctx.bsp, ctx.target), *nvm_defines(ctx.bsp), *helper_defines(ctx.target)]
+    board = [*part_defines(ctx.bsp, ctx.target), *nvm_defines(ctx.bsp), *helper_defines(ctx.target),
+             *cycle_count64_defines(ctx.target)]
     defines = merge_defines([*board, *app.defines], cli_defines)
     app_json = {
         'name': app.name,

@@ -1,0 +1,14 @@
+[app]
+name = "cycle64-check"
+lean_bsp_contract_version = "1.8"
+version = "0.1.0"
+
+[app.requires]
+uart = true
+cpu_cycle_counter = true
+cpu_frequency = true
+cpu_cycle_counter64 = true
+
+[app.sources]
+files = ["app_main.c"]
+defines = []                         # CC_SPAN_MS=<ms> (README.md)
